@@ -161,7 +161,7 @@ export function AdminKpiStrip({
             className="flex flex-col justify-between rounded-xl border border-[#E5E4DE] bg-nk-surface p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition-colors hover:border-[#D4D1C8]"
           >
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium text-[#57534E]">
                   {item.label}
                 </p>
@@ -194,7 +194,13 @@ export function AdminKpiStrip({
 }
 
 /** Framed full-card Skeleton loader matching discrete AdminKpiStrip cards. */
-export function AdminKpiStripSkeleton({ kpis = 4 }: { kpis?: 3 | 4 }) {
+export function AdminKpiStripSkeleton({
+  kpis = 4,
+  showIcon = true,
+}: {
+  kpis?: 3 | 4;
+  showIcon?: boolean;
+}) {
   const colsClass = kpis === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2 lg:grid-cols-4";
   return (
     <div className={cn("grid grid-cols-1 gap-4", colsClass)}>
@@ -208,7 +214,7 @@ export function AdminKpiStripSkeleton({ kpis = 4 }: { kpis?: 3 | 4 }) {
               <Skeleton className="h-3.5 w-24" />
               <Skeleton className="h-7 w-20" />
             </div>
-            <Skeleton className="size-9 shrink-0 rounded-lg" />
+            {showIcon && <Skeleton className="size-9 shrink-0 rounded-lg" />}
           </div>
           <div className="mt-3.5 border-t border-[#F1EFE9] pt-2.5">
             <Skeleton className="h-3 w-36" />

@@ -4,12 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   BarChart3,
-  Clock,
   Coins,
   Download,
   Loader2,
-  Percent,
-  Undo2,
   WalletCards,
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
@@ -410,7 +407,7 @@ export default function AdminFinancePage() {
       >
         <div aria-busy="true" className="space-y-7">
           {/* 4-card KPI strip skeleton */}
-          <AdminKpiStripSkeleton kpis={4} />
+          <AdminKpiStripSkeleton kpis={4} showIcon={false} />
 
           {/* Payout Requests full-card skeleton */}
           <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
@@ -540,15 +537,11 @@ export default function AdminFinancePage() {
             label: t("statGrossYtd"),
             value: formatIDR(grossYtd),
             note: t("statGrossYtdNote", { count: settled.length }),
-            icon: Coins,
-            tone: "terracotta",
           },
           {
             label: t("statFeeYtd"),
             value: formatIDR(feeYtd),
             note: t("statFeeYtdNote"),
-            icon: Percent,
-            tone: "neutral",
           },
           {
             label: t("statPendingPayout"),
@@ -557,15 +550,11 @@ export default function AdminFinancePage() {
               pendingPayouts.length > 0
                 ? t("statPendingPayoutWaiting", { count: pendingPayouts.length })
                 : t("statPendingPayoutClear"),
-            icon: Clock,
-            tone: pendingPayouts.length > 0 ? "amber" : "green",
           },
           {
             label: t("statRefund"),
             value: formatIDR(refundTotal),
             note: t("statRefundNote", { count: refunded.length }),
-            icon: Undo2,
-            tone: refunded.length > 0 ? "red" : "neutral",
           },
         ]}
       />
