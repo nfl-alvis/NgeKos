@@ -2,21 +2,46 @@ import { requireUser } from "@/server/auth";
 import { successResponse, withApi } from "@/server/http";
 import { prisma } from "@/lib/prisma";
 
+interface AdminPaymentRow {
+  id: string;
+  bookingId: string;
+  payer: string;
+  propertyName: string;
+  method: string;
+  amount: number;
+  fee: number;
+  status: "settlement" | "pending" | "expired" | "refund";
+  at: string;
+}
+
 export const GET = withApi(async () => {
   await requireUser(["ADMIN"]);
 
   const [payments, invoices] = await Promise.all([
     prisma.payment.findMany({
       orderBy: { createdAt: "desc" },
-      include: {
+      take: 250,
+      select: {
+        id: true,
+        midtransOrderId: true,
+        reference: true,
+        status: true,
+        amount: true,
+        paymentType: true,
+        method: true,
+        bookingId: true,
+        invoiceId: true,
+        paidAt: true,
+        createdAt: true,
         booking: {
-          include: {
+          select: {
+            code: true,
             applicant: { select: { fullName: true, email: true } },
             property: { select: { name: true, slug: true } },
           },
         },
         invoice: {
-          include: {
+          select: {
             tenant: { select: { fullName: true, email: true } },
             property: { select: { name: true, slug: true } },
           },
@@ -27,7 +52,13 @@ export const GET = withApi(async () => {
       where: { status: { in: ["PAID", "PENDING", "OVERDUE"] } },
       orderBy: { createdAt: "desc" },
       take: 50,
-      include: {
+      select: {
+        id: true,
+        code: true,
+        status: true,
+        amount: true,
+        paidAt: true,
+        createdAt: true,
         tenant: { select: { fullName: true, email: true } },
         property: { select: { name: true, slug: true } },
         agreement: { select: { booking: { select: { code: true } } } },
@@ -35,7 +66,7 @@ export const GET = withApi(async () => {
     }),
   ]);
 
-  const rows: any[] = [];
+  const rows: AdminPaymentRow[] = [];
   const seenIds = new Set<string>();
 
   for (const p of payments) {
