@@ -2,12 +2,21 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { Loader2, Megaphone, RefreshCw, Send, Users } from "lucide-react";
+import {
+  Bell,
+  Building2,
+  Loader2,
+  Megaphone,
+  RefreshCw,
+  Send,
+  Users,
+} from "lucide-react";
 import AdminPageShell, { useAdminToast } from "@/components/admin/AdminPageShell";
 import {
   AdminEmptyState,
   AdminGuardBanners,
   AdminKpiStrip,
+  AdminKpiStripSkeleton,
   AdminSurface,
 } from "@/components/admin/AdminPrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -97,22 +106,17 @@ function NoticesLoadingSkeleton({ title }: { title: string }) {
       title={title}
       actions={<Skeleton className="h-8 w-24 rounded-lg" />}
     >
-      <div aria-busy="true" className="space-y-8">
-        <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="space-y-2.5 px-5 py-4">
-              <Skeleton className="h-3.5 w-28" />
-              <Skeleton className="h-7 w-14" />
-              <Skeleton className="h-3 w-36" />
-            </div>
-          ))}
-        </Card>
+      <div aria-busy="true" className="space-y-7">
+        <AdminKpiStripSkeleton kpis={3} />
 
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-          <Card>
-            <CardHeader className="space-y-1.5 border-b border-nk-border px-5 py-4">
-              <Skeleton className="h-5 w-40" />
-              <Skeleton className="h-3.5 w-64 max-w-full" />
+          <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+            <CardHeader className="flex flex-row items-start gap-3 border-b border-nk-border bg-[#FAF8F4] px-5 py-4">
+              <Skeleton className="size-9 shrink-0 rounded-lg" />
+              <div className="space-y-1.5">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-3.5 w-64 max-w-full" />
+              </div>
             </CardHeader>
             <CardContent className="space-y-4 p-5">
               <div className="space-y-2">
@@ -135,15 +139,18 @@ function NoticesLoadingSkeleton({ title }: { title: string }) {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader className="space-y-1.5 border-b border-nk-border px-5 py-4">
-              <Skeleton className="h-5 w-44" />
-              <Skeleton className="h-3.5 w-60 max-w-full" />
+          <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+            <CardHeader className="flex flex-row items-start gap-3 border-b border-nk-border bg-[#FAF8F4] px-5 py-4">
+              <Skeleton className="size-9 shrink-0 rounded-lg" />
+              <div className="space-y-1.5">
+                <Skeleton className="h-5 w-44" />
+                <Skeleton className="h-3.5 w-60 max-w-full" />
+              </div>
             </CardHeader>
             <CardContent className="divide-y divide-nk-border p-0">
               {[0, 1, 2, 3].map((i) => (
                 <div key={i} className="flex items-start gap-3 px-5 py-4">
-                  <Skeleton className="size-8 shrink-0 rounded-full" />
+                  <Skeleton className="size-9 shrink-0 rounded-lg" />
                   <div className="flex-1 space-y-2">
                     <div className="flex items-center gap-2">
                       <Skeleton className="h-4 w-48" />
@@ -296,24 +303,33 @@ export default function AdminNoticesPage() {
             label: t("statSent"),
             value: notices.length,
             note: t("statSentNote"),
+            icon: Megaphone,
+            tone: "terracotta",
           },
           {
             label: t("statOwners"),
             value: counts.owners,
             note: t("statOwnersNote"),
-            dot: counts.owners > 0 ? "green" : undefined,
+            icon: Building2,
+            tone: "green",
           },
           {
             label: t("statSeekers"),
             value: counts.seekers,
             note: t("statSeekersNote"),
+            icon: Users,
+            tone: "neutral",
           },
         ]}
       />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         {/* Composer */}
-        <AdminSurface title={t("composeTitle")} subtitle={t("composeSubtitle")}>
+        <AdminSurface
+          title={t("composeTitle")}
+          subtitle={t("composeSubtitle")}
+          icon={Send}
+        >
           <div className="space-y-4 p-5">
             <div className="space-y-2">
               <Label htmlFor="bc-target">{t("targetLabelFull")}</Label>
@@ -338,10 +354,12 @@ export default function AdminNoticesPage() {
                   <SelectItem value="semua">{t("targetAll")}</SelectItem>
                 </SelectContent>
               </Select>
-              <p className="flex items-center gap-1.5 text-xs text-nk-text-muted tabular-nums">
-                <Users className="size-3.5" aria-hidden="true" />
-                {t("estimate", { count: estimatedRecipients })}
-              </p>
+              <div className="pt-0.5">
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-[#F3DFD7] bg-[#FDF8F6] px-2.5 py-1 text-xs font-medium text-[#9A4928] tabular-nums">
+                  <Users className="size-3.5" aria-hidden="true" />
+                  {t("estimate", { count: estimatedRecipients })}
+                </span>
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -389,9 +407,14 @@ export default function AdminNoticesPage() {
               <p className="text-xs text-[#9C3B32]">{t("formError")}</p>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-nk-border pt-4">
               <p className="text-xs text-nk-text-muted">{t("sendHint")}</p>
-              <Button size="sm" disabled={isSending} onClick={handleSend}>
+              <Button
+                size="sm"
+                disabled={isSending}
+                onClick={handleSend}
+                className="border-transparent bg-[#C2633B] text-white shadow-xs hover:bg-[#A3502E]"
+              >
                 {isSending ? (
                   <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
                 ) : (
@@ -407,14 +430,18 @@ export default function AdminNoticesPage() {
         <AdminSurface
           title={t("historyTitle")}
           subtitle={t("historySubtitle")}
+          icon={Bell}
         >
           {notices.length === 0 ? (
             <AdminEmptyState icon={Megaphone} title={t("empty")} />
           ) : (
             <div className="divide-y divide-nk-border">
               {notices.map((b) => (
-                <div key={b.id} className="flex items-start gap-3 px-5 py-4">
-                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full border border-nk-border bg-nk-warm text-nk-text-muted">
+                <div
+                  key={b.id}
+                  className="flex items-start gap-3 px-5 py-4 transition-colors hover:bg-[#FAF7F2]/80"
+                >
+                  <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#EAD9D1] bg-[#FDF8F6] text-[#C2633B]">
                     <Megaphone className="size-4" aria-hidden="true" />
                   </span>
                   <div className="min-w-0 flex-1 space-y-1">

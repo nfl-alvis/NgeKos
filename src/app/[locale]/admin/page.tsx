@@ -6,17 +6,24 @@ import {
   AlertCircle,
   ArrowUpRight,
   BarChart3,
+  Building2,
+  CalendarCheck,
   CheckCircle2,
   Coins,
   Flag,
   RefreshCw,
   Star,
   Undo2,
+  Users,
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Link } from "@/i18n/navigation";
 import { useSession } from "@/components/SessionProvider";
 import AdminPageShell from "@/components/admin/AdminPageShell";
+import {
+  AdminKpiStrip,
+  AdminKpiStripSkeleton,
+} from "@/components/admin/AdminPrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -283,30 +290,28 @@ export default function AdminDashboardPage() {
           </div>
         }
       >
-        <div aria-busy="true" className="space-y-6">
+        <div aria-busy="true" className="space-y-7">
           {/* 4-card KPI summary skeleton */}
-          <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0">
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="space-y-2.5 px-5 py-4">
-                <Skeleton className="h-3.5 w-24" />
-                <Skeleton className="h-7 w-32" />
-                <Skeleton className="h-3 w-36" />
-              </div>
-            ))}
-          </Card>
+          <AdminKpiStripSkeleton kpis={4} />
 
           {/* 4-tile operational attention bar skeleton */}
-          <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y xl:grid-cols-4 xl:divide-y-0">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="flex items-center gap-3 px-5 py-3.5">
-                <Skeleton className="size-4 shrink-0 rounded-full" />
-                <div className="space-y-1.5">
-                  <Skeleton className="h-4 w-24" />
-                  <Skeleton className="h-3 w-20" />
+              <Card
+                key={i}
+                className="flex items-center justify-between gap-3 rounded-xl border-[#E5E4DE] px-4 py-3.5 shadow-2xs"
+              >
+                <div className="flex items-center gap-3">
+                  <Skeleton className="size-8 shrink-0 rounded-lg" />
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-4 w-24" />
+                    <Skeleton className="h-3 w-20" />
+                  </div>
                 </div>
-              </div>
+                <Skeleton className="h-5 w-8 rounded-md" />
+              </Card>
             ))}
-          </Card>
+          </div>
 
           {/* Asymmetric 2-column full-card skeletons */}
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
@@ -481,92 +486,75 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* Unified hairline-divided KPI ledger strip */}
-      <section
-        aria-label={t("title")}
-        className="mb-6 grid grid-cols-1 divide-y divide-nk-border overflow-hidden rounded-lg border border-nk-border bg-nk-surface sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0"
-      >
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statRevenue")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {loading ? "—" : formatIDR(kpis?.grossRevenue ?? 0)}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {loading
+      {/* Elevated KPI summary cards */}
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statRevenue"),
+            value: loading ? "—" : formatIDR(kpis?.grossRevenue ?? 0),
+            note: loading
               ? "—"
               : t("statRevenueNote", {
                   count: kpis?.settledCount ?? 0,
                   fee: formatIDR(kpis?.totalFee ?? 0),
-                })}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statBookings")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {loading ? "—" : (kpis?.activeBookings ?? 0)}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {loading
+                }),
+            icon: Coins,
+            tone: "terracotta",
+          },
+          {
+            label: t("statBookings"),
+            value: loading ? "—" : (kpis?.activeBookings ?? 0),
+            note: loading
               ? "—"
               : t("statBookingsNote", {
                   awaiting: kpis?.awaitingPaymentBookings ?? 0,
-                })}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statOccupancy")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {loading ? "—" : `${kpis?.occupancyPct ?? 0}%`}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {loading
+                }),
+            icon: CalendarCheck,
+            tone: "green",
+          },
+          {
+            label: t("statOccupancy"),
+            value: loading ? "—" : `${kpis?.occupancyPct ?? 0}%`,
+            note: loading
               ? "—"
               : t("statOccupancyNote", {
                   occupied: kpis?.occupiedRooms ?? 0,
                   rooms: kpis?.totalRooms ?? 0,
-                })}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statUsers")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {loading ? "—" : (kpis?.totalUsers ?? 0)}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {loading
+                }),
+            icon: Building2,
+            tone: "blue",
+          },
+          {
+            label: t("statUsers"),
+            value: loading ? "—" : (kpis?.totalUsers ?? 0),
+            note: loading
               ? "—"
               : t("statUsersNote", {
                   owners: kpis?.ownersCount ?? 0,
                   seekers: kpis?.seekersCount ?? 0,
-                })}
-          </p>
-        </div>
-      </section>
+                }),
+            icon: Users,
+            tone: "neutral",
+          },
+        ]}
+      />
 
-      {/* Operational attention bar (4 concise non-truncated queues) */}
-      <section className="mb-6 grid grid-cols-1 overflow-hidden rounded-lg border border-nk-border bg-nk-surface divide-y divide-nk-border sm:grid-cols-2 sm:divide-x sm:divide-y xl:grid-cols-4 xl:divide-y-0">
+      {/* Operational attention bar (4 concise actionable queue cards) */}
+      <section className="mb-7 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {actionItems.map((item) => (
           <Link
             key={item.href}
             href={item.href}
-            className="flex items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-nk-warm/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent"
+            className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E4DE] bg-nk-surface px-4 py-3.5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition-colors hover:border-[#D6D2C9] hover:bg-[#FAF7F2]/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent"
           >
             <div className="flex min-w-0 items-center gap-3">
-              <item.icon
-                className="size-4 shrink-0 text-nk-text-muted"
+              <span
+                className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#EAD9D1] bg-[#FDF8F6] text-[#C2633B]"
                 aria-hidden="true"
-              />
+              >
+                <item.icon className="size-4" />
+              </span>
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-nk-text">
                   {item.label}
@@ -576,12 +564,17 @@ export default function AdminDashboardPage() {
                 </p>
               </div>
             </div>
-            {!loading && item.count > 0 && (
-              <span
-                className="size-2 shrink-0 rounded-full bg-[#8A6A1F]"
-                aria-hidden="true"
-              />
-            )}
+            {!loading &&
+              (item.count > 0 ? (
+                <span className="shrink-0 rounded-md border border-[#EAD9A8] bg-[#FBF3DC] px-2 py-0.5 text-xs font-semibold text-[#8A6A1F] tabular-nums">
+                  {item.count}
+                </span>
+              ) : (
+                <ArrowUpRight
+                  className="size-3.5 shrink-0 text-nk-text-muted"
+                  aria-hidden="true"
+                />
+              ))}
           </Link>
         ))}
       </section>

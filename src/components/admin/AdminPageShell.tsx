@@ -19,6 +19,7 @@ export function useAdminToast() {
 export default function AdminPageShell({
   role = "admin",
   title,
+  subtitle,
   badge,
   actions,
   children,
@@ -26,6 +27,8 @@ export default function AdminPageShell({
   /** role shell sidebar - panel admin (default), juga dipakai halaman /dashboard & /tenant */
   role?: "owner" | "admin" | "tenant" | "user";
   title: string;
+  /** subjudul ringkas di bawah judul utama (opsional) */
+  subtitle?: string;
   /** chip kecil di samping judul (mis. jumlah pending) */
   badge?: React.ReactNode;
   /** tombol kanan atas (mis. Ekspor CSV) */
@@ -44,10 +47,19 @@ export default function AdminPageShell({
   return (
     <DashboardShell role={role}>
       <ToastCtx.Provider value={{ show }}>
-        <div className="mb-6 flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-medium tracking-tight text-nk-text">{title}</h1>
-          {badge}
-          {actions && <div className="ml-auto">{actions}</div>}
+        <div className="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-nk-border/80 pb-5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-semibold tracking-tight text-nk-text">
+                {title}
+              </h1>
+              {badge}
+            </div>
+            {subtitle && (
+              <p className="mt-1 text-sm text-nk-text-muted">{subtitle}</p>
+            )}
+          </div>
+          {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
         </div>
         {children}
       </ToastCtx.Provider>

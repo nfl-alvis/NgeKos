@@ -7,9 +7,11 @@ import {
   ArrowUpRight,
   Ban,
   Building2,
+  Clock,
   DoorOpen,
   Eye,
   Loader2,
+  Percent,
   RefreshCw,
   RotateCcw,
   Search,
@@ -23,6 +25,10 @@ import AdminPageShell, {
   RowActions,
   useAdminToast,
 } from "@/components/admin/AdminPageShell";
+import {
+  AdminKpiStrip,
+  AdminKpiStripSkeleton,
+} from "@/components/admin/AdminPrimitives";
 import { useSession } from "@/components/SessionProvider";
 import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -320,21 +326,13 @@ function PropertiesLoadingSkeleton({
         </div>
       }
     >
-      <div aria-busy="true" className="space-y-8">
+      <div aria-busy="true" className="space-y-7">
         {/* 4-cell KPI summary skeleton */}
-        <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="space-y-2.5 px-5 py-4">
-              <Skeleton className="h-3.5 w-28" />
-              <Skeleton className="h-7 w-16" />
-              <Skeleton className="h-3 w-40" />
-            </div>
-          ))}
-        </Card>
+        <AdminKpiStripSkeleton kpis={4} />
 
         {/* Property Directory full-card skeleton */}
-        <Card>
-          <CardHeader className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
+        <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+          <CardHeader className="flex flex-col gap-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
             <div className="min-w-0 space-y-1.5">
               <Skeleton className="h-5 w-40" />
               <Skeleton className="h-3.5 w-72 max-w-full" />
@@ -766,89 +764,54 @@ export default function AdminPropertiesPage() {
         </div>
       )}
 
-      {/* Unified hairline-divided portfolio KPI summary */}
-      <section
-        aria-label={t("title")}
-        className="mb-8 grid grid-cols-1 divide-y divide-nk-border overflow-hidden rounded-lg border border-nk-border bg-nk-surface sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0"
-      >
-        <div className="px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-nk-text-muted">
-              {t("statActive")}
-            </p>
-            {counts.active > 0 && (
-              <span
-                className="size-2 rounded-full bg-[#2F6B3C]"
-                aria-hidden="true"
-              />
-            )}
-          </div>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {counts.active}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted">
-            {t("statActiveNote")}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statRooms")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {counts.totalRooms}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {t("statRoomsNote", {
+      {/* Elevated portfolio KPI summary cards */}
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statActive"),
+            value: counts.active,
+            note: t("statActiveNote"),
+            icon: ShieldCheck,
+            tone: "green",
+          },
+          {
+            label: t("statRooms"),
+            value: counts.totalRooms,
+            note: t("statRoomsNote", {
               vacant: counts.availableRooms,
               occupied: counts.occupiedRooms,
-            })}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statOccupancy")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {counts.occupancyPct}%
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {t("statOccupancyNote", {
+            }),
+            icon: DoorOpen,
+            tone: "terracotta",
+          },
+          {
+            label: t("statOccupancy"),
+            value: `${counts.occupancyPct}%`,
+            note: t("statOccupancyNote", {
               occupied: counts.occupiedRooms,
               total: counts.totalRooms,
-            })}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-nk-text-muted">
-              {t("statOffSearch")}
-            </p>
-            {counts.review > 0 && (
-              <span
-                className="size-2 rounded-full bg-[#8A6A1F]"
-                aria-hidden="true"
-              />
-            )}
-          </div>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {counts.offSearch}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {t("statOffSearchNote", {
+            }),
+            icon: Percent,
+            tone: "blue",
+          },
+          {
+            label: t("statOffSearch"),
+            value: counts.offSearch,
+            note: t("statOffSearchNote", {
               disabled: counts.disabled,
               review: counts.review,
               deleted: counts.deleted,
-            })}
-          </p>
-        </div>
-      </section>
+            }),
+            icon: Clock,
+            tone: counts.review > 0 ? "amber" : "neutral",
+          },
+        ]}
+      />
 
       {/* Primary property directory surface */}
-      <section className="min-w-0 overflow-hidden rounded-lg border border-nk-border bg-nk-surface">
-        <div className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
+      <section className="min-w-0 overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+        <div className="flex flex-col gap-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
           <div className="min-w-0 max-w-sm">
             <h2 className="text-lg font-semibold tracking-tight text-nk-text">
               {t("listTitle")}

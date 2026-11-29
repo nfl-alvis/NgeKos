@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowUpRight, CreditCard, RefreshCw } from "lucide-react";
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Percent,
+  RefreshCw,
+  Wallet,
+} from "lucide-react";
 import AdminPageShell from "@/components/admin/AdminPageShell";
 import {
   AdminDirectorySkeleton,
@@ -227,23 +235,29 @@ export default function AdminPaymentsPage() {
             label: t("statSettled"),
             value: metrics.settledCount,
             note: t("statSettledNote"),
-            dot: metrics.settledCount > 0 ? "green" : undefined,
+            icon: CheckCircle2,
+            tone: "green",
           },
           {
             label: t("statGross"),
             value: formatIDR(metrics.gross),
             note: t("statGrossNote"),
+            icon: Wallet,
+            tone: "terracotta",
           },
           {
             label: t("statFee"),
             value: formatIDR(metrics.fee),
             note: t("statFeeNote"),
+            icon: Percent,
+            tone: "neutral",
           },
           {
             label: t("statPending"),
             value: metrics.pendingCount + metrics.expiredCount + metrics.refundCount,
             note: t("statPendingNote", { pending: metrics.pendingCount }),
-            dot: metrics.pendingCount > 0 ? "amber" : undefined,
+            icon: Clock,
+            tone: metrics.pendingCount > 0 ? "amber" : "neutral",
           },
         ]}
       />
@@ -251,6 +265,7 @@ export default function AdminPaymentsPage() {
       <AdminSurface
         title={t("listTitle")}
         subtitle={t("listSubtitle")}
+        icon={CreditCard}
         toolbar={
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <AdminSearchInput
@@ -343,7 +358,7 @@ export default function AdminPaymentsPage() {
             <div className="hidden min-w-0 lg:block">
               <Table className="w-full table-fixed text-sm">
                 <TableHeader>
-                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                  <TableRow className="border-b border-nk-border bg-[#F5F3EE]/80 text-xs font-medium text-[#57534E] hover:bg-[#F5F3EE]/80">
                     <TableHead className="w-[16%] px-5 py-3 font-medium">
                       {t("colTxId")}
                     </TableHead>
@@ -374,7 +389,7 @@ export default function AdminPaymentsPage() {
                   {rows.map((x) => (
                     <TableRow
                       key={x.id}
-                      className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                      className="border-b border-nk-border transition-colors last:border-b-0 hover:bg-[#FAF7F2]/80"
                     >
                       <TableCell className="truncate px-5 py-3.5 font-mono text-xs text-nk-text-muted">
                         {x.id}

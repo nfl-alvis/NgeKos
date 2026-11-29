@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { CheckCheck, Flag, RefreshCw } from "lucide-react";
+import { CheckCheck, Flag, RefreshCw, ShieldAlert, Users } from "lucide-react";
 import AdminPageShell, {
   RowActions,
   useAdminToast,
@@ -269,17 +269,22 @@ export default function AdminReportsPage() {
             label: t("statNew"),
             value: counts.open,
             note: t("statNewNote"),
-            dot: counts.open > 0 ? "amber" : undefined,
+            icon: ShieldAlert,
+            tone: counts.open > 0 ? "amber" : "neutral",
           },
           {
             label: t("statTotal"),
             value: counts.total,
             note: t("statTotalNote"),
+            icon: Flag,
+            tone: "terracotta",
           },
           {
             label: t("statUsers"),
             value: counts.uniqueReporters,
             note: t("statUsersNote"),
+            icon: Users,
+            tone: "neutral",
           },
         ]}
       />
@@ -287,6 +292,7 @@ export default function AdminReportsPage() {
       <AdminSurface
         title={t("listTitle")}
         subtitle={t("listSubtitle")}
+        icon={Flag}
         toolbar={
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <AdminSearchInput
@@ -385,7 +391,7 @@ export default function AdminReportsPage() {
             <div className="hidden min-w-0 lg:block">
               <Table className="w-full table-fixed text-sm">
                 <TableHeader>
-                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                  <TableRow className="border-b border-nk-border bg-[#F5F3EE]/80 text-xs font-medium text-[#57534E] hover:bg-[#F5F3EE]/80">
                     <TableHead className="w-[11%] px-5 py-3 font-medium">
                       {t("colType")}
                     </TableHead>
@@ -413,7 +419,7 @@ export default function AdminReportsPage() {
                   {rows.map((r) => (
                     <TableRow
                       key={r.id}
-                      className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                      className="border-b border-nk-border transition-colors last:border-b-0 hover:bg-[#FAF7F2]/80"
                     >
                       <TableCell className="px-5 py-3.5">
                         <StatusBadge

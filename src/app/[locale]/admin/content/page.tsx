@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import {
   ArrowUpRight,
   Ban,
+  Building2,
   Eye,
   EyeOff,
   FileText,
@@ -17,6 +18,7 @@ import {
   AdminEmptyState,
   AdminGuardBanners,
   AdminKpiStrip,
+  AdminKpiStripSkeleton,
   AdminSurface,
 } from "@/components/admin/AdminPrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -93,22 +95,17 @@ function ContentLoadingSkeleton({ title }: { title: string }) {
       title={title}
       actions={<Skeleton className="h-8 w-24 rounded-lg" />}
     >
-      <div aria-busy="true" className="space-y-8">
-        <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="space-y-2.5 px-5 py-4">
-              <Skeleton className="h-3.5 w-28" />
-              <Skeleton className="h-7 w-16" />
-              <Skeleton className="h-3 w-36" />
-            </div>
-          ))}
-        </Card>
+      <div aria-busy="true" className="space-y-7">
+        <AdminKpiStripSkeleton kpis={3} />
 
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-          <Card>
-            <CardHeader className="space-y-1.5 border-b border-nk-border px-5 py-4">
-              <Skeleton className="h-5 w-36" />
-              <Skeleton className="h-3.5 w-64 max-w-full" />
+          <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+            <CardHeader className="flex flex-row items-start gap-3 border-b border-nk-border bg-[#FAF8F4] px-5 py-4">
+              <Skeleton className="size-9 shrink-0 rounded-lg" />
+              <div className="space-y-1.5">
+                <Skeleton className="h-5 w-36" />
+                <Skeleton className="h-3.5 w-64 max-w-full" />
+              </div>
             </CardHeader>
             <CardContent className="divide-y divide-nk-border p-0">
               {[0, 1, 2, 3].map((i) => (
@@ -126,10 +123,13 @@ function ContentLoadingSkeleton({ title }: { title: string }) {
           </Card>
 
           <div className="space-y-6">
-            <Card>
-              <CardHeader className="space-y-1.5 border-b border-nk-border px-5 py-4">
-                <Skeleton className="h-5 w-32" />
-                <Skeleton className="h-3.5 w-56 max-w-full" />
+            <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+              <CardHeader className="flex flex-row items-start gap-3 border-b border-nk-border bg-[#FAF8F4] px-5 py-4">
+                <Skeleton className="size-9 shrink-0 rounded-lg" />
+                <div className="space-y-1.5">
+                  <Skeleton className="h-5 w-32" />
+                  <Skeleton className="h-3.5 w-56 max-w-full" />
+                </div>
               </CardHeader>
               <CardContent className="divide-y divide-nk-border p-0">
                 {[0, 1, 2].map((i) => (
@@ -143,10 +143,13 @@ function ContentLoadingSkeleton({ title }: { title: string }) {
                 ))}
               </CardContent>
             </Card>
-            <Card>
-              <CardHeader className="space-y-1.5 border-b border-nk-border px-5 py-4">
-                <Skeleton className="h-5 w-44" />
-                <Skeleton className="h-3.5 w-60 max-w-full" />
+            <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+              <CardHeader className="flex flex-row items-start gap-3 border-b border-nk-border bg-[#FAF8F4] px-5 py-4">
+                <Skeleton className="size-9 shrink-0 rounded-lg" />
+                <div className="space-y-1.5">
+                  <Skeleton className="h-5 w-44" />
+                  <Skeleton className="h-3.5 w-60 max-w-full" />
+                </div>
               </CardHeader>
               <CardContent className="divide-y divide-nk-border p-0">
                 {[0, 1, 2, 3].map((i) => (
@@ -268,12 +271,15 @@ export default function AdminContentPage() {
             label: t("statCities"),
             value: cities.length,
             note: t("statCitiesNote", { shown: metrics.shownCities }),
-            dot: metrics.shownCities > 0 ? "green" : undefined,
+            icon: MapPin,
+            tone: "green",
           },
           {
             label: t("statProperties"),
             value: metrics.totalProperties,
             note: t("statPropertiesNote", { rooms: metrics.totalRooms }),
+            icon: Building2,
+            tone: "terracotta",
           },
           {
             label: t("statDocs"),
@@ -282,13 +288,19 @@ export default function AdminContentPage() {
               faqs: faqGroups.length,
               docs: policyDocs.length,
             }),
+            icon: FileText,
+            tone: "neutral",
           },
         ]}
       />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         {/* City coverage */}
-        <AdminSurface title={t("cityTitle")} subtitle={t("citySubtitle")}>
+        <AdminSurface
+          title={t("cityTitle")}
+          subtitle={t("citySubtitle")}
+          icon={MapPin}
+        >
           {cities.length === 0 ? (
             <AdminEmptyState icon={MapPin} title={ts("loadError")} />
           ) : (
@@ -336,7 +348,7 @@ export default function AdminContentPage() {
               <div className="hidden md:block">
                 <Table className="w-full text-sm">
                   <TableHeader>
-                    <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                    <TableRow className="border-b border-nk-border bg-[#F5F3EE]/80 text-xs font-medium text-[#57534E] hover:bg-[#F5F3EE]/80">
                       <TableHead className="px-5 py-3 font-medium">
                         {t("cityColName")}
                       </TableHead>
@@ -355,7 +367,7 @@ export default function AdminContentPage() {
                     {cities.map((c) => (
                       <TableRow
                         key={c.name}
-                        className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                        className="border-b border-nk-border transition-colors last:border-b-0 hover:bg-[#FAF7F2]/80"
                       >
                         <TableCell className="px-5 py-3.5">
                           <span className="flex items-center gap-2 font-medium text-nk-text">
@@ -411,18 +423,24 @@ export default function AdminContentPage() {
 
         <div className="space-y-6">
           {/* FAQ sections */}
-          <AdminSurface title={t("faqTitle")} subtitle={t("faqSubtitle")}>
+          <AdminSurface
+            title={t("faqTitle")}
+            subtitle={t("faqSubtitle")}
+            icon={HelpCircle}
+          >
             <div className="divide-y divide-nk-border">
               {faqGroups.map((g) => (
                 <div
                   key={g.key}
-                  className="flex items-center justify-between gap-3 px-5 py-3.5"
+                  className="flex items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-[#FAF7F2]/80"
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <HelpCircle
-                      className="size-4 shrink-0 text-nk-text-muted"
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#EAD9D1] bg-[#FDF8F6] text-[#C2633B]"
                       aria-hidden="true"
-                    />
+                    >
+                      <HelpCircle className="size-4" />
+                    </span>
                     <p className="truncate text-sm font-medium text-nk-text">
                       {t(`faqGroup.${g.key}`)}
                     </p>
@@ -434,7 +452,7 @@ export default function AdminContentPage() {
                 </div>
               ))}
             </div>
-            <div className="border-t border-nk-border px-5 py-3.5">
+            <div className="border-t border-nk-border bg-[#FAF8F4]/60 px-5 py-3.5">
               <Button variant="outline" size="sm" href="/faq">
                 {t("faqOpen")}
                 <ArrowUpRight className="size-3.5" aria-hidden="true" />
@@ -443,18 +461,24 @@ export default function AdminContentPage() {
           </AdminSurface>
 
           {/* Policy documents */}
-          <AdminSurface title={t("policyTitle")} subtitle={t("policySubtitle")}>
+          <AdminSurface
+            title={t("policyTitle")}
+            subtitle={t("policySubtitle")}
+            icon={FileText}
+          >
             <div className="divide-y divide-nk-border">
               {policyDocs.map((d) => (
                 <div
                   key={d.slug}
-                  className="flex items-center justify-between gap-3 px-5 py-3.5"
+                  className="flex items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-[#FAF7F2]/80"
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <FileText
-                      className="size-4 shrink-0 text-nk-text-muted"
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#E5E4DE] bg-[#F6F5F2] text-[#3A2618]"
                       aria-hidden="true"
-                    />
+                    >
+                      <FileText className="size-4" />
+                    </span>
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-nk-text">
                         {t(`policyName.${d.slug}`)}
@@ -472,7 +496,7 @@ export default function AdminContentPage() {
                 </div>
               ))}
             </div>
-            <div className="border-t border-nk-border px-5 py-3.5">
+            <div className="border-t border-nk-border bg-[#FAF8F4]/60 px-5 py-3.5">
               <p className="flex items-center gap-2 text-xs text-nk-text-muted">
                 <Ban className="size-3.5 shrink-0" aria-hidden="true" />
                 <span>{t("policyHint")}</span>

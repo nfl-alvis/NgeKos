@@ -4,10 +4,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   BarChart3,
+  Clock,
   Coins,
   Download,
   Loader2,
+  Percent,
   Search,
+  Undo2,
   WalletCards,
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
@@ -18,6 +21,10 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import AdminPageShell from "@/components/admin/AdminPageShell";
+import {
+  AdminKpiStrip,
+  AdminKpiStripSkeleton,
+} from "@/components/admin/AdminPrimitives";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
@@ -400,21 +407,13 @@ export default function AdminFinancePage() {
         badge={<Skeleton className="h-5 w-28 rounded-full" />}
         actions={<Skeleton className="h-8 w-28 rounded-lg" />}
       >
-        <div aria-busy="true" className="space-y-8">
+        <div aria-busy="true" className="space-y-7">
           {/* 4-card KPI strip skeleton */}
-          <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0">
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="space-y-2.5 px-5 py-4">
-                <Skeleton className="h-3.5 w-28" />
-                <Skeleton className="h-7 w-36" />
-                <Skeleton className="h-3 w-32" />
-              </div>
-            ))}
-          </Card>
+          <AdminKpiStripSkeleton kpis={4} />
 
           {/* Payout Requests full-card skeleton */}
-          <Card>
-            <CardHeader className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+          <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+            <CardHeader className="flex flex-col gap-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
               <div className="space-y-1.5">
                 <Skeleton className="h-5 w-40" />
                 <Skeleton className="h-3.5 w-72 max-w-full" />
@@ -533,72 +532,46 @@ export default function AdminFinancePage() {
       }
     >
       {/* Unified ledger summary strip — replaces repeated pastel card templates */}
-      <section
-        aria-label={t("title")}
-        className="mb-8 grid grid-cols-1 divide-y divide-nk-border overflow-hidden rounded-lg border border-nk-border bg-nk-surface sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0"
-      >
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statGrossYtd")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {formatIDR(grossYtd)}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {t("statGrossYtdNote", { count: settled.length })}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statFeeYtd")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {formatIDR(feeYtd)}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted">
-            {t("statFeeYtdNote")}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-nk-text-muted">
-              {t("statPendingPayout")}
-            </p>
-            {pendingPayouts.length > 0 && (
-              <span
-                className="size-2 rounded-full bg-[#8A6A1F]"
-                aria-hidden="true"
-              />
-            )}
-          </div>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {formatIDR(pendingPayoutTotal)}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {pendingPayouts.length > 0
-              ? t("statPendingPayoutWaiting", { count: pendingPayouts.length })
-              : t("statPendingPayoutClear")}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statRefund")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {formatIDR(refundTotal)}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {t("statRefundNote", { count: refunded.length })}
-          </p>
-        </div>
-      </section>
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statGrossYtd"),
+            value: formatIDR(grossYtd),
+            note: t("statGrossYtdNote", { count: settled.length }),
+            icon: Coins,
+            tone: "terracotta",
+          },
+          {
+            label: t("statFeeYtd"),
+            value: formatIDR(feeYtd),
+            note: t("statFeeYtdNote"),
+            icon: Percent,
+            tone: "neutral",
+          },
+          {
+            label: t("statPendingPayout"),
+            value: formatIDR(pendingPayoutTotal),
+            note:
+              pendingPayouts.length > 0
+                ? t("statPendingPayoutWaiting", { count: pendingPayouts.length })
+                : t("statPendingPayoutClear"),
+            icon: Clock,
+            tone: pendingPayouts.length > 0 ? "amber" : "green",
+          },
+          {
+            label: t("statRefund"),
+            value: formatIDR(refundTotal),
+            note: t("statRefundNote", { count: refunded.length }),
+            icon: Undo2,
+            tone: refunded.length > 0 ? "red" : "neutral",
+          },
+        ]}
+      />
 
       {/* Primary work queue: full-width payout disbursement table */}
-      <section className="mb-8 overflow-hidden rounded-lg border border-nk-border bg-nk-surface">
-        <div className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <section className="mb-8 overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+        <div className="flex flex-col gap-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-lg font-semibold tracking-tight text-nk-text">
               {t("payoutTitle")}

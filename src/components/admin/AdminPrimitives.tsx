@@ -11,11 +11,20 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
+export type AdminKpiTone =
+  | "neutral"
+  | "terracotta"
+  | "green"
+  | "amber"
+  | "red"
+  | "blue";
+
 export interface AdminKpiItem {
   label: string;
   value: string | number;
   note?: string;
-  dot?: "green" | "amber" | "red";
+  icon?: React.ComponentType<{ className?: string }>;
+  tone?: AdminKpiTone;
 }
 
 export interface AdminTabOption<T extends string = string> {
@@ -24,11 +33,14 @@ export interface AdminTabOption<T extends string = string> {
   count?: number;
 }
 
-const DOT_COLORS = {
-  green: "bg-[#2F6B3C]",
-  amber: "bg-[#8A6A1F]",
-  red: "bg-[#9C3B32]",
-} as const;
+const ICON_TONES: Record<AdminKpiTone, string> = {
+  neutral: "border-[#E5E4DE] bg-[#F6F5F2] text-[#3A2618]",
+  terracotta: "border-[#F3DFD7] bg-[#FDF8F6] text-[#C2633B]",
+  green: "border-[#BFDCC5] bg-[#E9F4EC] text-[#2F6B3C]",
+  amber: "border-[#EAD9A8] bg-[#FBF3DC] text-[#8A6A1F]",
+  red: "border-[#EBC4C0] bg-[#FAEAE8] text-[#9C3B32]",
+  blue: "border-[#B9CCE4] bg-[#E8EFF8] text-[#33517C]",
+};
 
 /** Non-admin guard banner + server error retry banner shared across admin pages. */
 export function AdminGuardBanners({
@@ -53,7 +65,7 @@ export function AdminGuardBanners({
   return (
     <>
       {showAuthBanner && (
-        <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950">
+        <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50/90 p-4 text-amber-950 shadow-2xs">
           <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
             <div className="flex items-start gap-3">
               <AlertCircle
@@ -97,7 +109,7 @@ export function AdminGuardBanners({
       {authError === "server" && (
         <div
           role="alert"
-          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#EBC4C0] bg-[#FAEAE8] px-4 py-3 text-xs text-[#9C3B32]"
+          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EBC4C0] bg-[#FAEAE8] px-4 py-3 text-xs text-[#9C3B32] shadow-2xs"
         >
           <span className="flex items-center gap-2 font-medium">
             <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
@@ -113,7 +125,7 @@ export function AdminGuardBanners({
   );
 }
 
-/** Unified hairline-divided KPI metric strip (3 or 4 columns). */
+/** Elevated discrete KPI metric cards with semantic tonal icon anchors (3 or 4 columns). */
 export function AdminKpiStrip({
   ariaLabel,
   items,
@@ -123,54 +135,93 @@ export function AdminKpiStrip({
 }) {
   const colsClass =
     items.length === 3
-      ? "sm:grid-cols-3 sm:divide-x sm:divide-y-0"
-      : "sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0";
+      ? "sm:grid-cols-3"
+      : "sm:grid-cols-2 lg:grid-cols-4";
 
   return (
     <section
       aria-label={ariaLabel}
-      className={cn(
-        "mb-8 grid grid-cols-1 divide-y divide-nk-border overflow-hidden rounded-lg border border-nk-border bg-nk-surface",
-        colsClass,
-      )}
+      className={cn("mb-7 grid grid-cols-1 gap-4", colsClass)}
     >
-      {items.map((item) => (
-        <div key={item.label} className="px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-nk-text-muted">
-              {item.label}
-            </p>
-            {item.dot && (
-              <span
-                className={cn("size-2 rounded-full", DOT_COLORS[item.dot])}
-                aria-hidden="true"
-              />
+      {items.map((item) => {
+        const Icon = item.icon;
+        const tone = item.tone ?? "neutral";
+        return (
+          <div
+            key={item.label}
+            className="flex flex-col justify-between rounded-xl border border-[#E5E4DE] bg-nk-surface p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition-colors hover:border-[#D4D1C8]"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[#57534E]">
+                  {item.label}
+                </p>
+                <p className="mt-2.5 text-2xl leading-none font-semibold tracking-tight text-nk-text tabular-nums">
+                  {item.value}
+                </p>
+              </div>
+              {Icon && (
+                <span
+                  className={cn(
+                    "flex size-9 shrink-0 items-center justify-center rounded-lg border",
+                    ICON_TONES[tone],
+                  )}
+                  aria-hidden="true"
+                >
+                  <Icon className="size-4" />
+                </span>
+              )}
+            </div>
+            {item.note && (
+              <p className="mt-3.5 truncate border-t border-[#F1EFE9] pt-2.5 text-xs text-nk-text-muted tabular-nums">
+                {item.note}
+              </p>
             )}
           </div>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {item.value}
-          </p>
-          {item.note && (
-            <p className="mt-1 truncate text-xs text-nk-text-muted tabular-nums">
-              {item.note}
-            </p>
-          )}
-        </div>
-      ))}
+        );
+      })}
     </section>
   );
 }
 
-/** Single-surface directory/ledger card matching NgeKos editorial hairline style. */
+/** Framed full-card Skeleton loader matching discrete AdminKpiStrip cards. */
+export function AdminKpiStripSkeleton({ kpis = 4 }: { kpis?: 3 | 4 }) {
+  const colsClass = kpis === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2 lg:grid-cols-4";
+  return (
+    <div className={cn("grid grid-cols-1 gap-4", colsClass)}>
+      {Array.from({ length: kpis }).map((_, i) => (
+        <Card
+          key={i}
+          className="rounded-xl border-[#E5E4DE] p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-2.5">
+              <Skeleton className="h-3.5 w-24" />
+              <Skeleton className="h-7 w-20" />
+            </div>
+            <Skeleton className="size-9 shrink-0 rounded-lg" />
+          </div>
+          <div className="mt-3.5 border-t border-[#F1EFE9] pt-2.5">
+            <Skeleton className="h-3 w-36" />
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+/** Elevated directory/panel card with warm header band and optional framed icon. */
 export function AdminSurface({
   title,
   subtitle,
+  icon: Icon,
   toolbar,
   className,
   children,
 }: {
   title: React.ReactNode;
   subtitle?: string;
+  icon?: React.ComponentType<{ className?: string }>;
   toolbar?: React.ReactNode;
   className?: string;
   children: React.ReactNode;
@@ -178,18 +229,28 @@ export function AdminSurface({
   return (
     <section
       className={cn(
-        "min-w-0 overflow-hidden rounded-lg border border-nk-border bg-nk-surface",
+        "min-w-0 overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_3px_rgba(28,25,23,0.04)]",
         className,
       )}
     >
-      <div className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
-        <div className="min-w-0">
-          <h2 className="text-lg font-semibold tracking-tight text-nk-text">
-            {title}
-          </h2>
-          {subtitle && (
-            <p className="mt-0.5 text-xs text-nk-text-muted">{subtitle}</p>
+      <div className="flex flex-col gap-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex min-w-0 items-start gap-3">
+          {Icon && (
+            <span
+              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#EAD9D1] bg-[#FDF8F6] text-[#C2633B] shadow-2xs"
+              aria-hidden="true"
+            >
+              <Icon className="size-4" />
+            </span>
           )}
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold tracking-tight text-nk-text sm:text-lg">
+              {title}
+            </h2>
+            {subtitle && (
+              <p className="mt-0.5 text-xs text-nk-text-muted">{subtitle}</p>
+            )}
+          </div>
         </div>
         {toolbar && <div className="shrink-0">{toolbar}</div>}
       </div>
@@ -223,7 +284,7 @@ export function AdminSearchInput({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="h-9 w-full pl-9 pr-8 sm:w-60"
+        className="h-9 w-full bg-nk-surface pl-9 pr-8 shadow-2xs sm:w-60"
       />
       {value && (
         <button
@@ -255,7 +316,7 @@ export function AdminFilterTabs<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="inline-flex flex-wrap gap-1 rounded-lg border border-nk-border bg-nk-warm p-1 sm:flex-nowrap sm:gap-0"
+      className="inline-flex flex-wrap gap-1 rounded-lg border border-[#E2DFD7] bg-[#EFECE5] p-1 sm:flex-nowrap sm:gap-0"
     >
       {tabs.map((tab) => {
         const active = value === tab.id;
@@ -267,10 +328,10 @@ export function AdminFilterTabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(tab.id)}
             className={cn(
-              "rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors tabular-nums focus-visible:outline-2 focus-visible:outline-nk-accent",
+              "rounded-md px-2.5 py-1 text-xs transition-all whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-nk-accent",
               active
-                ? "bg-nk-surface text-nk-text shadow-xs ring-1 ring-nk-border"
-                : "text-[#57534E] hover:text-nk-text",
+                ? "bg-nk-surface font-semibold text-[#3A2618] shadow-xs ring-1 ring-black/5"
+                : "font-medium text-[#57534E] hover:text-nk-text",
             )}
           >
             {tab.count !== undefined
@@ -283,7 +344,7 @@ export function AdminFilterTabs<T extends string>({
   );
 }
 
-/** Constructive empty state with optional recovery reset CTA. */
+/** Constructive empty state with framed icon container and optional recovery CTA. */
 export function AdminEmptyState({
   icon: Icon,
   title,
@@ -301,10 +362,15 @@ export function AdminEmptyState({
 
   return (
     <div className="px-6 py-16 text-center">
-      <Icon className="mx-auto mb-2.5 size-6 text-nk-text-muted" aria-hidden="true" />
-      <p className="text-sm font-medium text-nk-text">{title}</p>
+      <div
+        className="mx-auto mb-3.5 flex size-12 items-center justify-center rounded-xl border border-[#EAD9D1] bg-[#FDF8F6] text-[#C2633B] shadow-2xs"
+        aria-hidden="true"
+      >
+        <Icon className="size-5" />
+      </div>
+      <p className="text-sm font-semibold text-nk-text">{title}</p>
       {subtitle && (
-        <p className="mx-auto mt-1 max-w-md text-xs text-nk-text-muted">
+        <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-nk-text-muted">
           {subtitle}
         </p>
       )}
@@ -319,7 +385,7 @@ export function AdminEmptyState({
   );
 }
 
-/** Full-card shadcn Base Skeleton loader covering KPI strip + directory card. */
+/** Full-card shadcn Base Skeleton loader covering KPI cards + directory panel. */
 export function AdminDirectorySkeleton({
   title,
   kpis = 3,
@@ -337,11 +403,6 @@ export function AdminDirectorySkeleton({
   showSearch?: boolean;
   showTabs?: boolean;
 }) {
-  const kpiCols =
-    kpis === 3
-      ? "sm:grid-cols-3 sm:divide-x sm:divide-y-0"
-      : "sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0";
-
   return (
     <AdminPageShell
       title={title}
@@ -356,29 +417,17 @@ export function AdminDirectorySkeleton({
         ) : undefined
       }
     >
-      <div aria-busy="true" className="space-y-8">
-        {kpis > 0 && (
-          <Card
-            className={cn(
-              "grid grid-cols-1 divide-y divide-nk-border overflow-hidden",
-              kpiCols,
-            )}
-          >
-            {Array.from({ length: kpis }).map((_, i) => (
-              <div key={i} className="space-y-2.5 px-5 py-4">
-                <Skeleton className="h-3.5 w-28" />
-                <Skeleton className="h-7 w-20" />
-                <Skeleton className="h-3 w-36" />
-              </div>
-            ))}
-          </Card>
-        )}
+      <div aria-busy="true" className="space-y-7">
+        {kpis > 0 && <AdminKpiStripSkeleton kpis={kpis === 3 ? 3 : 4} />}
 
-        <Card>
-          <CardHeader className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
-            <div className="space-y-1.5">
-              <Skeleton className="h-5 w-40" />
-              <Skeleton className="h-3.5 w-72 max-w-full" />
+        <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+          <CardHeader className="flex flex-col gap-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex items-start gap-3">
+              <Skeleton className="size-9 shrink-0 rounded-lg" />
+              <div className="space-y-1.5">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-3.5 w-72 max-w-full" />
+              </div>
             </div>
             {(showSearch || showTabs) && (
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">

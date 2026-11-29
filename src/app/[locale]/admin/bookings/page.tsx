@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { CalendarCheck, Eye, RefreshCw } from "lucide-react";
+import {
+  CalendarCheck,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Eye,
+  RefreshCw,
+} from "lucide-react";
 import AdminPageShell from "@/components/admin/AdminPageShell";
 import {
   AdminDirectorySkeleton,
@@ -292,23 +299,29 @@ export default function AdminBookingsPage() {
             label: t("statTotal"),
             value: counts.total,
             note: t("statTotalNote"),
+            icon: CalendarCheck,
+            tone: "terracotta",
           },
           {
             label: t("statPending"),
             value: counts.pending,
             note: t("statPendingNote"),
-            dot: counts.pending > 0 ? "amber" : undefined,
+            icon: Clock,
+            tone: counts.pending > 0 ? "amber" : "neutral",
           },
           {
             label: t("statAwaitingPayment"),
             value: counts.awaiting,
             note: t("statAwaitingPaymentNote"),
+            icon: CreditCard,
+            tone: counts.awaiting > 0 ? "blue" : "neutral",
           },
           {
             label: t("statActive"),
             value: counts.active,
             note: t("statActiveNote"),
-            dot: counts.active > 0 ? "green" : undefined,
+            icon: CheckCircle2,
+            tone: "green",
           },
         ]}
       />
@@ -316,6 +329,7 @@ export default function AdminBookingsPage() {
       <AdminSurface
         title={t("listTitle")}
         subtitle={t("listSubtitle")}
+        icon={CalendarCheck}
         toolbar={
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <AdminSearchInput
@@ -406,7 +420,7 @@ export default function AdminBookingsPage() {
             <div className="hidden min-w-0 lg:block">
               <Table className="w-full table-fixed text-sm">
                 <TableHeader>
-                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                  <TableRow className="border-b border-nk-border bg-[#F5F3EE]/80 text-xs font-medium text-[#57534E] hover:bg-[#F5F3EE]/80">
                     <TableHead className="w-[16%] px-5 py-3 font-medium">
                       {t("colId")}
                     </TableHead>
@@ -434,7 +448,7 @@ export default function AdminBookingsPage() {
                   {rows.map((b) => (
                     <TableRow
                       key={b.id}
-                      className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                      className="border-b border-nk-border transition-colors last:border-b-0 hover:bg-[#FAF7F2]/80"
                     >
                       <TableCell className="px-5 py-3.5">
                         <button

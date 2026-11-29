@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { Eye, EyeOff, RefreshCw, Star } from "lucide-react";
+import { Eye, EyeOff, Flag, MessageSquare, RefreshCw, Star } from "lucide-react";
 import AdminPageShell, { useAdminToast } from "@/components/admin/AdminPageShell";
 import {
   AdminDirectorySkeleton,
@@ -234,17 +234,22 @@ export default function AdminReviewsPage() {
             label: t("statFlagged"),
             value: metrics.flaggedCount,
             note: t("statFlaggedNote"),
-            dot: metrics.flaggedCount > 0 ? "red" : undefined,
+            icon: Flag,
+            tone: metrics.flaggedCount > 0 ? "red" : "neutral",
           },
           {
             label: t("statTotal"),
             value: metrics.total,
             note: t("statTotalNote", { hidden: metrics.hiddenCount }),
+            icon: MessageSquare,
+            tone: "terracotta",
           },
           {
             label: t("statAvg"),
             value: metrics.avg,
             note: t("statAvgNote"),
+            icon: Star,
+            tone: "amber",
           },
         ]}
       />
@@ -252,6 +257,7 @@ export default function AdminReviewsPage() {
       <AdminSurface
         title={t("listTitle")}
         subtitle={t("listSubtitle")}
+        icon={Star}
         toolbar={
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <AdminSearchInput

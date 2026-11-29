@@ -7,10 +7,15 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Clock,
+  FileCheck2,
   RefreshCw,
   Search,
 } from "lucide-react";
 import AdminPageShell from "@/components/admin/AdminPageShell";
+import {
+  AdminKpiStrip,
+  AdminKpiStripSkeleton,
+} from "@/components/admin/AdminPrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import VerificationDetailDialog from "@/components/VerificationDetailDialog";
 import { useSession } from "@/components/SessionProvider";
@@ -355,21 +360,13 @@ export default function AdminVerificationPage() {
           </div>
         }
       >
-        <div aria-busy="true" className="space-y-8">
+        <div aria-busy="true" className="space-y-7">
           {/* 4-card SLA summary skeleton */}
-          <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0">
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="space-y-2.5 px-5 py-4">
-                <Skeleton className="h-3.5 w-28" />
-                <Skeleton className="h-7 w-16" />
-                <Skeleton className="h-3 w-32" />
-              </div>
-            ))}
-          </Card>
+          <AdminKpiStripSkeleton kpis={4} />
 
           {/* Pending Submissions full-card skeleton */}
-          <Card>
-            <CardHeader className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+          <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+            <CardHeader className="flex flex-col gap-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
               <div className="space-y-1.5">
                 <Skeleton className="h-5 w-44" />
                 <Skeleton className="h-3.5 w-80 max-w-full" />
@@ -528,79 +525,52 @@ export default function AdminVerificationPage() {
         </div>
       )}
 
-      {/* Unified hairline-divided verification SLA & throughput summary */}
-      <section
-        aria-label={t("title")}
-        className="mb-8 grid grid-cols-1 divide-y divide-nk-border overflow-hidden rounded-lg border border-nk-border bg-nk-surface sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0"
-      >
-        <div className="px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-nk-text-muted">
-              {t("statWaiting")}
-            </p>
-            {!loading && queue.length > 0 && (
-              <span
-                className="size-2 rounded-full bg-[#8A6A1F]"
-                aria-hidden="true"
-              />
-            )}
-          </div>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {loading ? "—" : queue.length}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-            {loading
+      {/* Elevated verification SLA & throughput cards */}
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statWaiting"),
+            value: loading ? "—" : queue.length,
+            note: loading
               ? "—"
               : queue.length > 0
                 ? t("oldestNote", { count: oldestWait })
-                : t("badgeClear")}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statOldest")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {loading
+                : t("badgeClear"),
+            icon: Clock,
+            tone: queue.length > 0 ? "amber" : "neutral",
+          },
+          {
+            label: t("statOldest"),
+            value: loading
               ? "—"
               : queue.length > 0
                 ? t("daysUnit", { count: oldestWait })
-                : "—"}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted">
-            {queue.length > 0 ? t("statOldestNote") : t("statOldestClear")}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statDecidedToday")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {loading ? "—" : decidedToday}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted">
-            {t("statDecidedTodayNote")}
-          </p>
-        </div>
-
-        <div className="px-5 py-4">
-          <p className="text-xs font-medium text-nk-text-muted">
-            {t("statTotalReviewed")}
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-            {loading ? "—" : combinedHistory.length}
-          </p>
-          <p className="mt-1 text-xs text-nk-text-muted">
-            {t("statTotalReviewedNote")}
-          </p>
-        </div>
-      </section>
+                : "—",
+            note: queue.length > 0 ? t("statOldestNote") : t("statOldestClear"),
+            icon: AlertCircle,
+            tone: "neutral",
+          },
+          {
+            label: t("statDecidedToday"),
+            value: loading ? "—" : decidedToday,
+            note: t("statDecidedTodayNote"),
+            icon: CheckCircle2,
+            tone: "green",
+          },
+          {
+            label: t("statTotalReviewed"),
+            value: loading ? "—" : combinedHistory.length,
+            note: t("statTotalReviewedNote"),
+            icon: FileCheck2,
+            tone: "terracotta",
+          },
+        ]}
+      />
 
       {/* Primary verification submission queue */}
-      <section className="mb-8 min-w-0 overflow-hidden rounded-lg border border-nk-border bg-nk-surface">
-        <div className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <section className="mb-8 min-w-0 overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+        <div className="flex flex-col gap-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-lg font-semibold tracking-tight text-nk-text">
               {t("listTitle")}

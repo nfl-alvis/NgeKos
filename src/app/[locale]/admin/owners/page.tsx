@@ -6,6 +6,7 @@ import {
   Ban,
   Building2,
   CheckCircle2,
+  Clock,
   RefreshCw,
   UserCog,
   Users,
@@ -315,19 +316,22 @@ export default function AdminOwnersPage() {
             label: t("statActive"),
             value: counts.active,
             note: t("statActiveNote"),
-            dot: counts.active > 0 ? "green" : undefined,
+            icon: CheckCircle2,
+            tone: "green",
           },
           {
             label: t("statSuspended"),
             value: counts.suspended,
             note: t("statSuspendedNote"),
-            dot: counts.suspended > 0 ? "red" : undefined,
+            icon: Ban,
+            tone: counts.suspended > 0 ? "red" : "neutral",
           },
           {
             label: t("statPending"),
             value: counts.pending,
             note: t("statPendingNote"),
-            dot: counts.pending > 0 ? "amber" : undefined,
+            icon: Clock,
+            tone: counts.pending > 0 ? "amber" : "neutral",
           },
         ]}
       />
@@ -335,6 +339,7 @@ export default function AdminOwnersPage() {
       <AdminSurface
         title={t("listTitle")}
         subtitle={t("listSubtitle")}
+        icon={Users}
         toolbar={
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <AdminSearchInput
@@ -387,7 +392,7 @@ export default function AdminOwnersPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <Avatar className="size-9 shrink-0">
-                        <AvatarFallback className="bg-nk-warm text-xs font-semibold text-nk-text">
+                        <AvatarFallback className="border border-[#EAD9D1] bg-[#FDF8F6] text-xs font-semibold text-[#7A3A1E]">
                           {o.name.charAt(0).toUpperCase()}
                         </AvatarFallback>
                       </Avatar>
@@ -434,7 +439,7 @@ export default function AdminOwnersPage() {
             <div className="hidden min-w-0 lg:block">
               <Table className="w-full table-fixed text-sm">
                 <TableHeader>
-                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                  <TableRow className="border-b border-nk-border bg-[#F5F3EE]/80 text-xs font-medium text-[#57534E] hover:bg-[#F5F3EE]/80">
                     <TableHead className="w-[30%] px-5 py-3 font-medium">
                       {t("colOwner")}
                     </TableHead>
@@ -462,12 +467,12 @@ export default function AdminOwnersPage() {
                   {rows.map((o) => (
                     <TableRow
                       key={o.id}
-                      className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                      className="border-b border-nk-border transition-colors last:border-b-0 hover:bg-[#FAF7F2]/80"
                     >
                       <TableCell className="px-5 py-3.5">
                         <div className="flex items-center gap-3">
                           <Avatar className="size-8 shrink-0">
-                            <AvatarFallback className="bg-nk-warm text-xs font-semibold text-nk-text">
+                            <AvatarFallback className="border border-[#EAD9D1] bg-[#FDF8F6] text-xs font-semibold text-[#7A3A1E]">
                               {o.name.charAt(0).toUpperCase()}
                             </AvatarFallback>
                           </Avatar>

@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  Calendar,
   ChevronLeft,
   ChevronRight,
   Download,
   Eye,
+  FileText,
+  Filter,
   History,
   RefreshCw,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import {
 } from "@/components/admin/AdminPrimitives";
 import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import {
   Dialog,
   DialogContent,
@@ -30,7 +32,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -411,6 +412,8 @@ export default function AdminAuditPage() {
             label: t("statTotal"),
             value: meta.total,
             note: t("statTotalNote"),
+            icon: History,
+            tone: "terracotta",
           },
           {
             label: t("statPage"),
@@ -419,6 +422,8 @@ export default function AdminAuditPage() {
               page: meta.page,
               pages: meta.totalPages,
             }),
+            icon: FileText,
+            tone: "neutral",
           },
           {
             label: t("statScope"),
@@ -427,6 +432,8 @@ export default function AdminAuditPage() {
               startDate || endDate
                 ? `${startDate || "…"} → ${endDate || "…"}`
                 : t("filterAll"),
+            icon: Filter,
+            tone: group === "all" ? "neutral" : "amber",
           },
         ]}
       />
@@ -434,6 +441,7 @@ export default function AdminAuditPage() {
       <AdminSurface
         title={t("listTitle")}
         subtitle={t("listSubtitle")}
+        icon={History}
         toolbar={
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             <AdminSearchInput
@@ -468,33 +476,35 @@ export default function AdminAuditPage() {
               </SelectContent>
             </Select>
 
-            <div className="flex items-center gap-1.5 text-xs text-nk-text-muted">
-              <Calendar
-                className="size-3.5 shrink-0 text-nk-text-muted"
-                aria-hidden="true"
-              />
-              <Input
-                type="date"
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-nk-text-muted">
+              <DatePicker
                 value={startDate}
-                onChange={(e) => {
+                onChange={(val) => {
                   setFetchingRows(true);
-                  setStartDate(e.target.value);
+                  setStartDate(val);
                   setPage(1);
                 }}
-                aria-label={t("dateFromAria")}
-                className="h-9 w-36 px-2.5 text-xs"
+                placeholder={t("dateFromPlaceholder")}
+                ariaLabel={t("dateFromAria")}
+                clearLabel={t("clearDate")}
+                locale={locale}
+                maxDate={endDate || undefined}
+                className="w-36"
               />
               <span>–</span>
-              <Input
-                type="date"
+              <DatePicker
                 value={endDate}
-                onChange={(e) => {
+                onChange={(val) => {
                   setFetchingRows(true);
-                  setEndDate(e.target.value);
+                  setEndDate(val);
                   setPage(1);
                 }}
-                aria-label={t("dateToAria")}
-                className="h-9 w-36 px-2.5 text-xs"
+                placeholder={t("dateToPlaceholder")}
+                ariaLabel={t("dateToAria")}
+                clearLabel={t("clearDate")}
+                locale={locale}
+                minDate={startDate || undefined}
+                className="w-36"
               />
             </div>
           </div>
@@ -577,7 +587,7 @@ export default function AdminAuditPage() {
             <div className="hidden min-w-0 lg:block">
               <Table className="w-full table-fixed text-sm">
                 <TableHeader>
-                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                  <TableRow className="border-b border-nk-border bg-[#F5F3EE]/80 text-xs font-medium text-[#57534E] hover:bg-[#F5F3EE]/80">
                     <TableHead className="w-[18%] px-5 py-3 font-medium">
                       {t("colTime")}
                     </TableHead>
@@ -603,7 +613,7 @@ export default function AdminAuditPage() {
                     return (
                       <TableRow
                         key={e.id}
-                        className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                        className="border-b border-nk-border transition-colors last:border-b-0 hover:bg-[#FAF7F2]/80"
                       >
                         <TableCell className="px-5 py-3.5 text-xs whitespace-nowrap text-nk-text-muted tabular-nums">
                           {fmt(e.at)}

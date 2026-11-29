@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import {
   AlertCircle,
   ArrowUpRight,
+  Building2,
   Check,
   ChevronDown,
   DoorOpen,
@@ -13,9 +14,14 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Wrench,
   X,
 } from "lucide-react";
 import AdminPageShell, { useAdminToast } from "@/components/admin/AdminPageShell";
+import {
+  AdminKpiStrip,
+  AdminKpiStripSkeleton,
+} from "@/components/admin/AdminPrimitives";
 import { useSession } from "@/components/SessionProvider";
 import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -164,21 +170,13 @@ async function fetchRoomsSnapshot(
 
 function RoomsKpiAndMatrixSkeleton() {
   return (
-    <div aria-busy="true" className="space-y-8">
+    <div aria-busy="true" className="space-y-7">
       {/* 4-cell KPI strip skeleton */}
-      <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="space-y-2.5 px-5 py-4">
-            <Skeleton className="h-3.5 w-28" />
-            <Skeleton className="h-7 w-14" />
-            <Skeleton className="h-3 w-40" />
-          </div>
-        ))}
-      </Card>
+      <AdminKpiStripSkeleton kpis={4} />
 
       {/* Room Matrix full-card skeleton */}
-      <Card>
-        <CardHeader className="space-y-4 border-b border-nk-border px-5 py-4">
+      <Card className="overflow-hidden rounded-xl border-[#E5E4DE] shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+        <CardHeader className="space-y-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="space-y-1.5">
               <Skeleton className="h-5 w-48" />
@@ -745,89 +743,55 @@ function AdminRoomsContent() {
         <RoomsKpiAndMatrixSkeleton />
       ) : (
         <>
-          {/* Unified hairline-divided room availability strip */}
-          <section
-            aria-label={t("title")}
-            className="mb-8 grid grid-cols-1 divide-y divide-nk-border overflow-hidden rounded-lg border border-nk-border bg-nk-surface sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0"
-          >
-            <div className="px-5 py-4">
-              <p className="text-xs font-medium text-nk-text-muted">
-                {t("statTotal")}
-              </p>
-              <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-                {counts.total}
-              </p>
-              <p className="mt-1 truncate text-xs text-nk-text-muted tabular-nums">
-                {currentProp
+          {/* Elevated room availability KPI cards */}
+          <AdminKpiStrip
+            ariaLabel={t("title")}
+            items={[
+              {
+                label: t("statTotal"),
+                value: counts.total,
+                note: currentProp
                   ? t("statTotalNote", {
                       prop: currentProp.name,
                       types: groupedRooms.length || 1,
                     })
-                  : t("statTotalEmpty")}
-              </p>
-            </div>
-
-            <div className="px-5 py-4">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium text-nk-text-muted">
-                  {t("statVacant")}
-                </p>
-                {counts.available > 0 && (
-                  <span
-                    className="size-2 rounded-full bg-[#2F6B3C]"
-                    aria-hidden="true"
-                  />
-                )}
-              </div>
-              <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-                {counts.available}
-              </p>
-              <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-                {t("statVacantNote", { pct: counts.vacantPct })}
-              </p>
-            </div>
-
-            <div className="px-5 py-4">
-              <p className="text-xs font-medium text-nk-text-muted">
-                {t("statOccupiedReserved")}
-              </p>
-              <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-                {counts.occupied + counts.reserved}
-              </p>
-              <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-                {t("statOccupiedNote", {
+                  : t("statTotalEmpty"),
+                icon: Building2,
+                tone: "terracotta",
+              },
+              {
+                label: t("statVacant"),
+                value: counts.available,
+                note: t("statVacantNote", { pct: counts.vacantPct }),
+                icon: DoorOpen,
+                tone: "green",
+              },
+              {
+                label: t("statOccupiedReserved"),
+                value: counts.occupied + counts.reserved,
+                note: t("statOccupiedNote", {
                   occupied: counts.occupied,
                   reserved: counts.reserved,
-                })}
-              </p>
-            </div>
-
-            <div className="px-5 py-4">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium text-nk-text-muted">
-                  {t("statMaintenance")}
-                </p>
-                {counts.maintenance > 0 && (
-                  <span
-                    className="size-2 rounded-full bg-[#9C3B32]"
-                    aria-hidden="true"
-                  />
-                )}
-              </div>
-              <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-                {counts.maintenance}
-              </p>
-              <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
-                {counts.maintenance > 0
-                  ? t("statMaintenanceNote", { pct: counts.maintPct })
-                  : t("statMaintenanceClear")}
-              </p>
-            </div>
-          </section>
+                }),
+                icon: Lock,
+                tone: "blue",
+              },
+              {
+                label: t("statMaintenance"),
+                value: counts.maintenance,
+                note:
+                  counts.maintenance > 0
+                    ? t("statMaintenanceNote", { pct: counts.maintPct })
+                    : t("statMaintenanceClear"),
+                icon: Wrench,
+                tone: counts.maintenance > 0 ? "red" : "neutral",
+              },
+            ]}
+          />
 
           {/* Primary room inventory matrix */}
-          <section className="min-w-0 overflow-hidden rounded-lg border border-nk-border bg-nk-surface">
-            <div className="space-y-4 border-b border-nk-border px-5 py-4">
+          <section className="min-w-0 overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+            <div className="space-y-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">

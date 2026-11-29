@@ -9,6 +9,7 @@ import {
   Shield,
   ShieldCheck,
   UserCog,
+  Users,
 } from "lucide-react";
 import AdminPageShell, { useAdminToast } from "@/components/admin/AdminPageShell";
 import {
@@ -267,22 +268,31 @@ export default function AdminAdminsPage() {
             label: t("statTotal"),
             value: metrics.total,
             note: t("statTotalNote"),
+            icon: Users,
+            tone: "neutral",
           },
           {
             label: t("statActive"),
             value: metrics.activeCount,
             note: t("statActiveNote"),
-            dot: metrics.activeCount > 0 ? "green" : undefined,
+            icon: ShieldCheck,
+            tone: "green",
           },
           {
             label: t("statSuper"),
             value: metrics.superCount,
             note: t("statSuperNote"),
+            icon: Shield,
+            tone: "terracotta",
           },
         ]}
       />
 
-      <AdminSurface title={t("listTitle")} subtitle={t("listSubtitle")}>
+      <AdminSurface
+        title={t("listTitle")}
+        subtitle={t("listSubtitle")}
+        icon={Shield}
+      >
         {adminList.length === 0 ? (
           <AdminEmptyState icon={Shield} title={t("empty")} />
         ) : (
@@ -296,7 +306,7 @@ export default function AdminAdminsPage() {
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
                         <Avatar className="size-9 shrink-0">
-                          <AvatarFallback className="bg-nk-warm text-xs font-semibold text-nk-text">
+                          <AvatarFallback className="border border-[#EAD9D1] bg-[#FDF8F6] text-xs font-semibold text-[#7A3A1E]">
                             {a.name.charAt(0).toUpperCase()}
                           </AvatarFallback>
                         </Avatar>
@@ -355,7 +365,7 @@ export default function AdminAdminsPage() {
             <div className="hidden min-w-0 lg:block">
               <Table className="w-full table-fixed text-sm">
                 <TableHeader>
-                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                  <TableRow className="border-b border-nk-border bg-[#F5F3EE]/80 text-xs font-medium text-[#57534E] hover:bg-[#F5F3EE]/80">
                     <TableHead className="w-[34%] px-5 py-3 font-medium">
                       {t("colAdmin")}
                     </TableHead>
@@ -380,12 +390,12 @@ export default function AdminAdminsPage() {
                     return (
                       <TableRow
                         key={a.id}
-                        className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                        className="border-b border-nk-border transition-colors last:border-b-0 hover:bg-[#FAF7F2]/80"
                       >
                         <TableCell className="px-5 py-3.5">
                           <div className="flex items-center gap-3">
                             <Avatar className="size-8 shrink-0">
-                              <AvatarFallback className="bg-nk-warm text-xs font-semibold text-nk-text">
+                              <AvatarFallback className="border border-[#EAD9D1] bg-[#FDF8F6] text-xs font-semibold text-[#7A3A1E]">
                                 {a.name.charAt(0).toUpperCase()}
                               </AvatarFallback>
                             </Avatar>

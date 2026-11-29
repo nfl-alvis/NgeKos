@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Banknote,
   CheckCircle2,
+  Clock,
   Eye,
   Loader2,
   RefreshCw,
@@ -352,23 +353,29 @@ export default function AdminRefundsPage() {
             label: t("statOpen"),
             value: stats.pendingCount,
             note: t("statOpenNote", { amount: formatIDR(stats.openAmount) }),
-            dot: stats.pendingCount > 0 ? "amber" : undefined,
+            icon: Clock,
+            tone: stats.pendingCount > 0 ? "amber" : "neutral",
           },
           {
             label: t("statApproved"),
             value: stats.approvedCount,
             note: t("statApprovedNote"),
-            dot: stats.approvedCount > 0 ? "green" : undefined,
+            icon: CheckCircle2,
+            tone: stats.approvedCount > 0 ? "blue" : "neutral",
           },
           {
             label: t("statRejected"),
             value: stats.rejectedCount,
             note: t("statRejectedNote"),
+            icon: XCircle,
+            tone: stats.rejectedCount > 0 ? "red" : "neutral",
           },
           {
             label: t("statDisbursed"),
             value: stats.processedCount,
             note: t("statDisbursedNote"),
+            icon: Banknote,
+            tone: "green",
           },
         ]}
       />
@@ -376,6 +383,7 @@ export default function AdminRefundsPage() {
       <AdminSurface
         title={t("listTitle")}
         subtitle={t("listSubtitle")}
+        icon={Undo2}
         toolbar={
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <AdminSearchInput
@@ -508,7 +516,7 @@ export default function AdminRefundsPage() {
             <div className="hidden min-w-0 lg:block">
               <Table className="w-full table-fixed text-sm">
                 <TableHeader>
-                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                  <TableRow className="border-b border-nk-border bg-[#F5F3EE]/80 text-xs font-medium text-[#57534E] hover:bg-[#F5F3EE]/80">
                     <TableHead className="w-[15%] px-5 py-3 font-medium">
                       {t("colId")}
                     </TableHead>
@@ -538,7 +546,7 @@ export default function AdminRefundsPage() {
                     return (
                       <TableRow
                         key={r.id}
-                        className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                        className="border-b border-nk-border transition-colors last:border-b-0 hover:bg-[#FAF7F2]/80"
                       >
                         <TableCell className="px-5 py-3.5">
                           <button
