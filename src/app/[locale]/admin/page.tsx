@@ -19,6 +19,7 @@ import { useSession } from "@/components/SessionProvider";
 import AdminPageShell from "@/components/admin/AdminPageShell";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   ChartContainer,
   ChartTooltip,
@@ -26,6 +27,7 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -269,11 +271,134 @@ export default function AdminDashboardPage() {
   const roleDisplay =
     user?.role === "owner" ? t("roleOwner") : t("roleUser");
 
+  if (loading) {
+    return (
+      <AdminPageShell
+        title={t("title")}
+        badge={<Skeleton className="h-5 w-28 rounded-full" />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Skeleton className="h-8 w-32 rounded-lg" />
+            <Skeleton className="h-8 w-36 rounded-lg" />
+          </div>
+        }
+      >
+        <div aria-busy="true" className="space-y-6">
+          {/* 4-card KPI summary skeleton */}
+          <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="space-y-2.5 px-5 py-4">
+                <Skeleton className="h-3.5 w-24" />
+                <Skeleton className="h-7 w-32" />
+                <Skeleton className="h-3 w-36" />
+              </div>
+            ))}
+          </Card>
+
+          {/* 4-tile operational attention bar skeleton */}
+          <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y xl:grid-cols-4 xl:divide-y-0">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="flex items-center gap-3 px-5 py-3.5">
+                <Skeleton className="size-4 shrink-0 rounded-full" />
+                <div className="space-y-1.5">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-3 w-20" />
+                </div>
+              </div>
+            ))}
+          </Card>
+
+          {/* Asymmetric 2-column full-card skeletons */}
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+            <div className="flex flex-col gap-6 xl:col-span-8">
+              <Card>
+                <CardHeader className="flex-row items-start justify-between gap-3 p-5 sm:p-6">
+                  <div className="space-y-2">
+                    <Skeleton className="h-5 w-52" />
+                    <Skeleton className="h-3.5 w-72 max-w-full" />
+                  </div>
+                  <Skeleton className="h-4 w-28 shrink-0" />
+                </CardHeader>
+                <CardContent className="px-5 pb-5 sm:px-6 sm:pb-6">
+                  <div className="flex h-52 items-end gap-4 pt-4">
+                    {[28, 36, 85, 82, 24, 48].map((h, i) => (
+                      <div key={i} className="flex h-full flex-1 flex-col items-center justify-end gap-2">
+                        <Skeleton
+                          className="w-full max-w-11"
+                          style={{ height: `${h}%` }}
+                        />
+                        <Skeleton className="h-3 w-8" />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-4 flex gap-5 border-t border-nk-border/60 pt-3">
+                    <Skeleton className="h-3.5 w-36" />
+                    <Skeleton className="h-3.5 w-32" />
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="flex-row items-center justify-between gap-3 border-b border-nk-border px-5 py-4">
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-5 w-36" />
+                    <Skeleton className="h-3.5 w-64 max-w-full" />
+                  </div>
+                  <Skeleton className="h-3.5 w-24" />
+                </CardHeader>
+                <CardContent className="divide-y divide-nk-border p-0">
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <div
+                      key={i}
+                      className="flex items-center justify-between gap-4 px-5 py-3.5"
+                    >
+                      <Skeleton className="h-4 w-44" />
+                      <Skeleton className="h-4 w-16" />
+                      <Skeleton className="hidden h-3 w-28 sm:block" />
+                      <Skeleton className="hidden h-4 w-20 sm:block" />
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            </div>
+
+            <div className="flex flex-col gap-6 xl:col-span-4">
+              {[0, 1, 2].map((cardIdx) => (
+                <Card key={cardIdx}>
+                  <CardHeader className="flex-row items-center justify-between gap-2 border-b border-nk-border px-5 py-4">
+                    <Skeleton className="h-5 w-36" />
+                    <Skeleton className="h-3.5 w-16" />
+                  </CardHeader>
+                  <CardContent className="divide-y divide-nk-border p-0">
+                    {(cardIdx === 0 ? [0] : cardIdx === 1 ? [0, 1, 2, 3, 4] : [0, 1, 2]).map(
+                      (rowIdx) => (
+                        <div
+                          key={rowIdx}
+                          className="flex items-center justify-between gap-3 px-5 py-3.5"
+                        >
+                          <div className="space-y-1.5">
+                            <Skeleton className="h-4 w-36" />
+                            <Skeleton className="h-3 w-24" />
+                          </div>
+                          <Skeleton className="h-4 w-20" />
+                        </div>
+                      ),
+                    )}
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </div>
+        </div>
+      </AdminPageShell>
+    );
+  }
+
   return (
     <AdminPageShell
       title={t("title")}
       badge={
-        !loading && summary ? (
+        summary ? (
           <StatusBadge
             color={attentionCount > 0 ? "yellow" : "gray"}
             className="tabular-nums"
@@ -481,9 +606,7 @@ export default function AdminDashboardPage() {
               </span>
             </div>
 
-            {loading ? (
-              <div className="h-56 animate-pulse rounded-md bg-nk-warm/60" />
-            ) : !hasChartData ? (
+            {!hasChartData ? (
               <div className="flex h-56 flex-col items-center justify-center px-4 text-center">
                 <BarChart3
                   className="mb-2 size-6 text-nk-text-muted"
@@ -607,19 +730,7 @@ export default function AdminDashboardPage() {
               </Link>
             </div>
 
-            {loading ? (
-              <div className="divide-y divide-nk-border">
-                {[0, 1, 2].map((i) => (
-                  <div
-                    key={i}
-                    className="flex items-center justify-between px-5 py-3.5 animate-pulse"
-                  >
-                    <div className="h-3.5 w-44 rounded bg-nk-warm" />
-                    <div className="h-3 w-20 rounded bg-nk-warm/70" />
-                  </div>
-                ))}
-              </div>
-            ) : !summary?.topProperties.length ? (
+            {!summary?.topProperties.length ? (
               <p className="px-5 py-10 text-center text-sm text-nk-text-muted">
                 {t("topEmpty")}
               </p>
@@ -740,12 +851,7 @@ export default function AdminDashboardPage() {
                 {t("verifSeeAll")}
               </Link>
             </div>
-            {loading ? (
-              <div className="space-y-3 p-5 animate-pulse">
-                <div className="h-3.5 w-44 rounded bg-nk-warm" />
-                <div className="h-3 w-28 rounded bg-nk-warm/70" />
-              </div>
-            ) : !summary?.verificationQueue.length ? (
+            {!summary?.verificationQueue.length ? (
               <div className="flex items-center justify-between gap-3 px-5 py-5 text-xs text-nk-text-muted">
                 <span>{t("verifEmpty")}</span>
                 <Link
@@ -800,13 +906,7 @@ export default function AdminDashboardPage() {
                 {t("txSeeAll")}
               </Link>
             </div>
-            {loading ? (
-              <div className="space-y-3 p-5 animate-pulse">
-                {[0, 1, 2].map((i) => (
-                  <div key={i} className="h-4 w-full rounded bg-nk-warm/80" />
-                ))}
-              </div>
-            ) : !summary?.recentTransactions.length ? (
+            {!summary?.recentTransactions.length ? (
               <p className="px-5 py-6 text-xs text-nk-text-muted">
                 {t("txEmpty")}
               </p>
@@ -851,11 +951,7 @@ export default function AdminDashboardPage() {
                 {t("reportsSeeAll")}
               </Link>
             </div>
-            {loading ? (
-              <div className="space-y-3 p-5 animate-pulse">
-                <div className="h-4 w-48 rounded bg-nk-warm/80" />
-              </div>
-            ) : !summary?.openReportsList.length ? (
+            {!summary?.openReportsList.length ? (
               <p className="px-5 py-5 text-xs text-nk-text-muted">
                 {t("reportsEmpty")}
               </p>

@@ -15,6 +15,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import VerificationDetailDialog from "@/components/VerificationDetailDialog";
 import { useSession } from "@/components/SessionProvider";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -23,6 +24,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -341,6 +343,92 @@ export default function AdminVerificationPage() {
 
   const roleDisplay = user?.role === "owner" ? t("roleOwner") : t("roleUser");
 
+  if (loading) {
+    return (
+      <AdminPageShell
+        title={t("title")}
+        badge={<Skeleton className="h-5 w-24 rounded-full" />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Skeleton className="h-8 w-36 rounded-lg" />
+            <Skeleton className="h-8 w-24 rounded-lg" />
+          </div>
+        }
+      >
+        <div aria-busy="true" className="space-y-8">
+          {/* 4-card SLA summary skeleton */}
+          <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="space-y-2.5 px-5 py-4">
+                <Skeleton className="h-3.5 w-28" />
+                <Skeleton className="h-7 w-16" />
+                <Skeleton className="h-3 w-32" />
+              </div>
+            ))}
+          </Card>
+
+          {/* Pending Submissions full-card skeleton */}
+          <Card>
+            <CardHeader className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="space-y-1.5">
+                <Skeleton className="h-5 w-44" />
+                <Skeleton className="h-3.5 w-80 max-w-full" />
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <Skeleton className="h-9 w-full sm:w-64" />
+                <Skeleton className="h-9 w-full sm:w-44" />
+              </div>
+            </CardHeader>
+            <CardContent className="divide-y divide-nk-border p-0">
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="flex items-center justify-between gap-4 px-5 py-4"
+                >
+                  <div className="flex items-center gap-3">
+                    <Skeleton className="h-10 w-14 shrink-0" />
+                    <div className="space-y-1.5">
+                      <Skeleton className="h-4 w-44" />
+                      <Skeleton className="h-3 w-32" />
+                    </div>
+                  </div>
+                  <Skeleton className="hidden h-4 w-28 sm:block" />
+                  <Skeleton className="hidden h-6 w-20 rounded-full md:block" />
+                  <Skeleton className="h-8 w-20" />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          {/* Recent Decisions full-card skeleton */}
+          <Card>
+            <CardHeader className="flex-row items-center justify-between gap-2 border-b border-nk-border px-5 py-4">
+              <div className="space-y-1.5">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-3.5 w-56 max-w-full" />
+              </div>
+              <Skeleton className="h-8 w-32" />
+            </CardHeader>
+            <CardContent className="divide-y divide-nk-border p-0">
+              {[0, 1].map((i) => (
+                <div
+                  key={i}
+                  className="flex items-center justify-between gap-4 px-5 py-3.5"
+                >
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-4 w-36" />
+                    <Skeleton className="h-3 w-48" />
+                  </div>
+                  <Skeleton className="h-6 w-24 rounded-full" />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+      </AdminPageShell>
+    );
+  }
+
   return (
     <AdminPageShell
       title={t("title")}
@@ -557,28 +645,7 @@ export default function AdminVerificationPage() {
           )}
         </div>
 
-        {loading ? (
-          <div
-            aria-label={t("loadingLabel")}
-            className="divide-y divide-nk-border"
-          >
-            {[0, 1, 2].map((i) => (
-              <div
-                key={i}
-                className="flex items-center justify-between gap-4 px-5 py-4 animate-pulse"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="h-10 w-14 rounded-md bg-nk-warm" />
-                  <div className="space-y-2">
-                    <div className="h-3.5 w-44 rounded bg-nk-warm" />
-                    <div className="h-3 w-32 rounded bg-nk-warm/70" />
-                  </div>
-                </div>
-                <div className="hidden h-7 w-20 rounded-md bg-nk-warm sm:block" />
-              </div>
-            ))}
-          </div>
-        ) : queue.length === 0 ? (
+        {queue.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <CheckCircle2
               className="mx-auto mb-2.5 size-6 text-[#2F6B3C]"

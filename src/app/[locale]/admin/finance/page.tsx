@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/chart";
 import AdminPageShell from "@/components/admin/AdminPageShell";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -26,6 +27,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   Table,
@@ -177,7 +179,6 @@ export default function AdminFinancePage() {
   const [actionSubmitting, setActionSubmitting] = useState(false);
 
   const fetchPayouts = useCallback(async () => {
-    setPayoutsLoading(true);
     try {
       const res = await fetch("/api/admin/payouts");
       if (res.ok) {
@@ -185,7 +186,7 @@ export default function AdminFinancePage() {
         setPayouts(Array.isArray(json.data) ? json.data : []);
       }
     } catch {
-      // keep empty state
+      // keep existing state
     } finally {
       setPayoutsLoading(false);
     }
@@ -392,6 +393,123 @@ export default function AdminFinancePage() {
     year: "numeric",
   });
 
+  if (txLoading || payoutsLoading) {
+    return (
+      <AdminPageShell
+        title={t("title")}
+        badge={<Skeleton className="h-5 w-28 rounded-full" />}
+        actions={<Skeleton className="h-8 w-28 rounded-lg" />}
+      >
+        <div aria-busy="true" className="space-y-8">
+          {/* 4-card KPI strip skeleton */}
+          <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="space-y-2.5 px-5 py-4">
+                <Skeleton className="h-3.5 w-28" />
+                <Skeleton className="h-7 w-36" />
+                <Skeleton className="h-3 w-32" />
+              </div>
+            ))}
+          </Card>
+
+          {/* Payout Requests full-card skeleton */}
+          <Card>
+            <CardHeader className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="space-y-1.5">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-3.5 w-72 max-w-full" />
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <Skeleton className="h-9 w-full sm:w-64" />
+                <Skeleton className="h-9 w-56" />
+              </div>
+            </CardHeader>
+            <CardContent className="divide-y divide-nk-border p-0">
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="flex items-center justify-between gap-4 px-5 py-4"
+                >
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-4 w-44" />
+                    <Skeleton className="h-3 w-32" />
+                  </div>
+                  <div className="hidden space-y-1.5 md:block">
+                    <Skeleton className="h-4 w-36" />
+                    <Skeleton className="h-3 w-24" />
+                  </div>
+                  <Skeleton className="hidden h-4 w-24 sm:block" />
+                  <Skeleton className="h-6 w-20 rounded-full" />
+                  <Skeleton className="h-8 w-28" />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          {/* Analytics full-card skeletons */}
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+            <Card className="xl:col-span-8">
+              <CardHeader className="flex-row items-center justify-between gap-3 p-5 sm:p-6">
+                <Skeleton className="h-5 w-52" />
+                <Skeleton className="h-8 w-28" />
+              </CardHeader>
+              <CardContent className="px-5 pb-5 sm:px-6 sm:pb-6">
+                <div className="flex h-60 items-end gap-5 pt-4">
+                  {[24, 30, 88, 86, 20, 42].map((h, i) => (
+                    <div key={i} className="flex h-full flex-1 flex-col items-center justify-end gap-2">
+                      <Skeleton
+                        className="w-full max-w-11"
+                        style={{ height: `${h}%` }}
+                      />
+                      <Skeleton className="h-3 w-8" />
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-4 flex gap-5 border-t border-nk-border/60 pt-3">
+                  <Skeleton className="h-3.5 w-40" />
+                  <Skeleton className="h-3.5 w-32" />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="flex flex-col justify-between xl:col-span-4">
+              <CardHeader className="p-5 sm:p-6">
+                <Skeleton className="mb-4 h-5 w-44" />
+                <div className="space-y-5">
+                  {[0, 1].map((i) => (
+                    <div key={i} className="space-y-2">
+                      <div className="flex justify-between">
+                        <Skeleton className="h-4 w-32" />
+                        <Skeleton className="h-4 w-24" />
+                      </div>
+                      <Skeleton className="h-1.5 w-full rounded-full" />
+                      <div className="flex justify-between">
+                        <Skeleton className="h-3 w-14" />
+                        <Skeleton className="h-3 w-8" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardHeader>
+              <CardContent className="border-t border-nk-border p-5 pt-4 sm:p-6 sm:pt-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-3 w-20" />
+                    <Skeleton className="h-4 w-28" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-3 w-20" />
+                    <Skeleton className="h-4 w-24" />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      </AdminPageShell>
+    );
+  }
+
   return (
     <AdminPageShell
       title={t("title")}
@@ -548,12 +666,7 @@ export default function AdminFinancePage() {
 
         {/* Mobile list (<md): full-card stacked view prevents horizontal clipping */}
         <div className="divide-y divide-nk-border md:hidden">
-          {payoutsLoading ? (
-            <div className="py-10 text-center text-sm text-nk-text-muted">
-              <Loader2 className="mx-auto mb-2 size-5 animate-spin text-nk-text-muted" />
-              {t("payoutLoading")}
-            </div>
-          ) : filteredPayouts.length === 0 ? (
+          {filteredPayouts.length === 0 ? (
             <div className="px-5 py-12 text-center">
               <WalletCards
                 className="mx-auto mb-2 size-6 text-nk-text-muted"
@@ -670,17 +783,7 @@ export default function AdminFinancePage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {payoutsLoading ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={6}
-                    className="py-10 text-center text-sm text-nk-text-muted"
-                  >
-                    <Loader2 className="mx-auto mb-2 size-5 animate-spin text-nk-text-muted" />
-                    {t("payoutLoading")}
-                  </TableCell>
-                </TableRow>
-              ) : filteredPayouts.length === 0 ? (
+              {filteredPayouts.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={6} className="py-12 text-center">
                     <WalletCards
@@ -817,12 +920,7 @@ export default function AdminFinancePage() {
             </div>
           </div>
 
-          {txLoading ? (
-            <div className="flex h-64 items-center justify-center text-sm text-nk-text-muted">
-              <Loader2 className="mr-2 size-4 animate-spin" />
-              {t("chartLoading")}
-            </div>
-          ) : !hasChartData ? (
+          {!hasChartData ? (
             <div className="flex h-64 flex-col items-center justify-center px-6 text-center">
               <BarChart3
                 className="mb-2 size-6 text-nk-text-muted"
@@ -933,12 +1031,7 @@ export default function AdminFinancePage() {
             <h2 className="mb-5 text-lg font-semibold tracking-tight text-nk-text">
               {t("methodTitle")}
             </h2>
-            {txLoading ? (
-              <div className="flex h-36 items-center justify-center text-xs text-nk-text-muted">
-                <Loader2 className="mr-2 size-4 animate-spin" />
-                {t("chartLoading")}
-              </div>
-            ) : byMethod.length === 0 ? (
+            {byMethod.length === 0 ? (
               <p className="py-12 text-center text-xs text-nk-text-muted">
                 {t("methodEmpty")}
               </p>
