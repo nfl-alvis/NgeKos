@@ -13,9 +13,23 @@ export const GET = withApi(async () => {
       fullName: true,
       phone: true,
       role: true,
+      adminRole: true,
       status: true,
       createdAt: true,
       lastSeenAt: true,
+      properties: {
+        where: { deletedAt: null },
+        select: { city: true },
+        take: 5,
+      },
+      subscriptions: {
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: {
+          status: true,
+          plan: { select: { code: true, name: true } },
+        },
+      },
       _count: {
         select: {
           bookings: true,

@@ -1,160 +1,376 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { Eye, EyeOff, Flag, ShieldQuestion, Star } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import AdminPageShell, { AdminSection, AdminStat, useAdminToast } from "@/components/admin/AdminPageShell";
+import { Eye, EyeOff, RefreshCw, Star } from "lucide-react";
+import AdminPageShell, { useAdminToast } from "@/components/admin/AdminPageShell";
+import {
+  AdminDirectorySkeleton,
+  AdminEmptyState,
+  AdminFilterTabs,
+  AdminGuardBanners,
+  AdminKpiStrip,
+  AdminSearchInput,
+  AdminSurface,
+} from "@/components/admin/AdminPrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
-import { useSession } from "@/components/SessionProvider";
+import { Button } from "@/components/ui/button";
 import { formatReviewDate } from "@/lib/adminReviewStore";
-import { latestActionFor, recordOp, useAdminOps } from "@/lib/adminOpsStore";
 import { cn } from "@/lib/utils";
 
-/** Moderasi ulasan mencurigakan / tidak pantas. */
+type ReviewFilter = "all" | "flagged" | "hidden";
+
+interface AdminReviewRow {
+  id: string;
+  authorName: string;
+  rating: number;
+  propertyName: string;
+  createdAt: string;
+  flagged: boolean;
+  body: string;
+  status: "PUBLISHED" | "HIDDEN" | "FLAGGED";
+}
+
+interface ApiReviewDto {
+  id: string;
+  authorName?: string | null;
+  rating?: number | null;
+  propertyName?: string | null;
+  createdAt?: string | null;
+  flagged?: boolean | null;
+  body?: string | null;
+  status?: string | null;
+}
+
+async function fetchReviewsSnapshot(): Promise<
+  { kind: "ok"; items: AdminReviewRow[] } | { kind: "auth" | "server" }
+> {
+  try {
+    const res = await fetch("/api/admin/reviews", { cache: "no-store" });
+    if (res.status === 401 || res.status === 403) return { kind: "auth" };
+    if (!res.ok) return { kind: "server" };
+
+    const json = (await res.json()) as { data?: ApiReviewDto[] };
+    const raw = Array.isArray(json.data) ? json.data : [];
+    const mapped: AdminReviewRow[] = raw.map((r) => ({
+      id: r.id,
+      authorName: r.authorName || "Tenant",
+      rating: Number(r.rating || 0),
+      propertyName: r.propertyName || "—",
+      createdAt:
+        typeof r.createdAt === "string" ? r.createdAt.slice(0, 10) : "",
+      flagged: Boolean(r.flagged) || r.status === "FLAGGED",
+      body: r.body || "",
+      status:
+        r.status === "HIDDEN"
+          ? "HIDDEN"
+          : r.status === "FLAGGED"
+            ? "FLAGGED"
+            : "PUBLISHED",
+    }));
+    return { kind: "ok", items: mapped };
+  } catch {
+    return { kind: "server" };
+  }
+}
+
 export default function AdminReviewsPage() {
   const t = useTranslations("admin.reviews");
+  const ts = useTranslations("admin.shared");
   const locale = useLocale();
   const { show } = useAdminToast();
-  const { user } = useSession();
-  const ops = useAdminOps();
-  const [onlyFlagged, setOnlyFlagged] = useState(false);
-  const [dbReviews, setDbReviews] = useState<any[]>([]);
+
+  const [reviews, setReviews] = useState<AdminReviewRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [authError, setAuthError] = useState<"auth" | "server" | null>(null);
+  const [tab, setTab] = useState<ReviewFilter>("all");
+  const [search, setSearch] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const applyOutcome = useCallback(
+    (
+      outcome:
+        | { kind: "ok"; items: AdminReviewRow[] }
+        | { kind: "auth" | "server" },
+    ) => {
+      if (outcome.kind === "ok") {
+        setAuthError(null);
+        setReviews(outcome.items);
+      } else {
+        setAuthError(outcome.kind);
+        if (outcome.kind === "auth") setReviews([]);
+      }
+      setIsLoading(false);
+    },
+    [],
+  );
+
+  const reloadReviews = useCallback(async () => {
+    setIsLoading(true);
+    setAuthError(null);
+    const outcome = await fetchReviewsSnapshot();
+    applyOutcome(outcome);
+  }, [applyOutcome]);
 
   useEffect(() => {
-    fetch("/api/admin/reviews")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (json?.data && Array.isArray(json.data)) {
-          const mapped = json.data.map((r: any) => ({
-            id: r.id,
-            authorName: r.authorName,
-            rating: r.rating,
-            propertyName: r.propertyName,
-            at: typeof r.createdAt === "string" ? r.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10),
-            flagged: r.flagged,
-            bodyId: r.body,
-            bodyEn: r.body,
-            status: r.status,
-          }));
-          setDbReviews(mapped);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setIsLoading(false));
-  }, []);
+    let active = true;
+    fetchReviewsSnapshot().then((outcome) => {
+      if (active) applyOutcome(outcome);
+    });
+    return () => {
+      active = false;
+    };
+  }, [applyOutcome]);
 
-  const allReviews = dbReviews;
+  const metrics = useMemo(() => {
+    const flaggedCount = reviews.filter(
+      (r) => r.flagged && r.status !== "HIDDEN",
+    ).length;
+    const hiddenCount = reviews.filter((r) => r.status === "HIDDEN").length;
+    const visible = reviews.filter((r) => r.status !== "HIDDEN");
+    const avg =
+      visible.length > 0
+        ? visible.reduce((sum, r) => sum + r.rating, 0) / visible.length
+        : 0;
+    return {
+      total: reviews.length,
+      flaggedCount,
+      hiddenCount,
+      avg: avg.toFixed(1),
+    };
+  }, [reviews]);
 
   const rows = useMemo(() => {
-    return allReviews
-      .map((r) => {
-        const last = latestActionFor(ops, r.id);
-        const hidden = last === "hide" || r.status === "HIDDEN";
-        return { r, hidden };
+    const q = search.trim().toLowerCase();
+    return reviews
+      .filter((r) => {
+        if (tab === "flagged") return r.flagged && r.status !== "HIDDEN";
+        if (tab === "hidden") return r.status === "HIDDEN";
+        return true;
       })
-      .filter((x) => (onlyFlagged ? x.r.flagged : true));
-  }, [allReviews, ops, onlyFlagged]);
+      .filter((r) => {
+        if (!q) return true;
+        return [r.authorName, r.propertyName, r.body]
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+      });
+  }, [reviews, tab, search]);
 
-  const flaggedOpen = allReviews.filter(
-    (r) => r.flagged && latestActionFor(ops, r.id) !== "hide" && r.status !== "HIDDEN"
-  ).length;
+  const handleToggleVisibility = async (
+    review: AdminReviewRow,
+    nextStatus: "HIDDEN" | "PUBLISHED",
+  ) => {
+    const prevStatus = review.status;
+    setBusyId(review.id);
+    setReviews((prev) =>
+      prev.map((r) => (r.id === review.id ? { ...r, status: nextStatus } : r)),
+    );
 
-  const act = async (id: string, property: string, next: "hide" | "show") => {
-    recordOp(id, next, user?.email, property);
-    show(next === "hide" ? t("toastHidden", { id }) : t("toastShown", { id }));
+    try {
+      const res = await fetch(`/api/admin/reviews/${review.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!res.ok) throw new Error("PATCH failed");
 
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
-      try {
-        await fetch(`/api/admin/reviews/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            status: next === "hide" ? "HIDDEN" : "PUBLISHED",
-          }),
-        });
-      } catch {
-        // fallback
-      }
+      show(nextStatus === "HIDDEN" ? t("toastHidden") : t("toastShown"));
+    } catch {
+      setReviews((prev) =>
+        prev.map((r) => (r.id === review.id ? { ...r, status: prevStatus } : r)),
+      );
+      show(ts("updateError"), "error");
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const avg =
-    allReviews.length > 0
-      ? allReviews.reduce((a, r) => a + r.rating, 0) / allReviews.length
-      : 0;
+  if (isLoading) {
+    return (
+      <AdminDirectorySkeleton
+        title={t("title")}
+        kpis={3}
+        rows={5}
+        actionButtons={1}
+      />
+    );
+  }
 
   return (
-    <AdminPageShell title={t("title")}>
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <AdminStat label={t("statFlagged")} value={String(flaggedOpen)} icon={Flag} tint={{ card: "bg-[#FAEAE8]", icon: "bg-[#F3D7D3] text-[#9C3B32]" }} note={t("statFlaggedNote")} />
-        <AdminStat label={t("statTotal")} value={String(dbReviews.length)} icon={Star} tint={{ card: "bg-nk-section", icon: "bg-nk-warm text-nk-text-muted" }} />
-        <AdminStat label={t("statAvg")} value={avg.toFixed(1)} icon={ShieldQuestion} tint={{ card: "bg-[#FBF3DC]", icon: "bg-[#F3E3B8] text-[#8A6A1F]" }} note={t("statAvgNote")} />
-      </div>
-
-      <div className="mb-4 flex items-center gap-2">
-        <Button
-          size="sm"
-          variant={onlyFlagged ? "primary" : "outline"}
-          className="h-9 text-xs"
-          onClick={() => setOnlyFlagged((v) => !v)}
+    <AdminPageShell
+      title={t("title")}
+      badge={
+        <StatusBadge
+          color={metrics.flaggedCount > 0 ? "red" : "green"}
+          className="tabular-nums"
         >
-          <Flag className="size-3.5" aria-hidden="true" />
-          {t("filterFlagged")}
+          {metrics.flaggedCount > 0
+            ? t("badgeFlagged", { count: metrics.flaggedCount })
+            : t("badgeClear")}
+        </StatusBadge>
+      }
+      actions={
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={reloadReviews}
+          disabled={isLoading}
+        >
+          <RefreshCw
+            className={cn("size-3.5", isLoading && "animate-spin")}
+            aria-hidden="true"
+          />
+          {ts("refreshBtn")}
         </Button>
-      </div>
+      }
+    >
+      <AdminGuardBanners authError={authError} onRetry={reloadReviews} />
 
-      <AdminSection title={t("listTitle")} bodyClass="p-0">
-        {rows.map(({ r, hidden }) => (
-          <article
-            key={r.id}
-            className={cn(
-              "flex flex-col gap-2 border-b border-nk-border px-4 py-4 last:border-b-0 sm:flex-row sm:items-start sm:justify-between",
-              hidden && "opacity-60"
-            )}
-          >
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm font-medium text-nk-text">{r.authorName}</p>
-                <span className="flex items-center gap-0.5 text-xs tabular-nums text-nk-text-muted">
-                  <Star className="size-3.5 fill-none text-nk-star" strokeWidth={1.6} aria-hidden="true" />
-                  <span className="text-nk-star">{r.rating}.0</span>
-                </span>
-                <p className="truncate text-xs text-nk-text-muted">
-                  {r.propertyName} · {formatReviewDate(r.at, locale)}
-                </p>
-                {r.flagged && <StatusBadge color="red">{t("flaggedBadge")}</StatusBadge>}
-                {hidden && <StatusBadge color="gray">{t("hiddenBadge")}</StatusBadge>}
-              </div>
-              <p className="mt-1 max-w-2xl text-sm text-nk-text">{locale === "id" ? r.bodyId : r.bodyEn}</p>
-            </div>
-            <div className="shrink-0">
-              {hidden ? (
-                <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => act(r.id, r.propertyName, "show")}>
-                  <Eye className="size-3.5" aria-hidden="true" />
-                  {t("actShow")}
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 border-[#EBC4C0] text-xs text-[#9C3B32] hover:bg-[#FAEAE8] hover:text-[#9C3B32]"
-                  onClick={() => act(r.id, r.propertyName, "hide")}
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statFlagged"),
+            value: metrics.flaggedCount,
+            note: t("statFlaggedNote"),
+            dot: metrics.flaggedCount > 0 ? "red" : undefined,
+          },
+          {
+            label: t("statTotal"),
+            value: metrics.total,
+            note: t("statTotalNote", { hidden: metrics.hiddenCount }),
+          },
+          {
+            label: t("statAvg"),
+            value: metrics.avg,
+            note: t("statAvgNote"),
+          },
+        ]}
+      />
+
+      <AdminSurface
+        title={t("listTitle")}
+        subtitle={t("listSubtitle")}
+        toolbar={
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <AdminSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t("searchPlaceholder")}
+            />
+            <AdminFilterTabs
+              ariaLabel={t("filterLabel")}
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                { id: "all", label: t("filterAll"), count: metrics.total },
+                {
+                  id: "flagged",
+                  label: t("filterFlagged"),
+                  count: metrics.flaggedCount,
+                },
+                {
+                  id: "hidden",
+                  label: t("filterHidden"),
+                  count: metrics.hiddenCount,
+                },
+              ]}
+            />
+          </div>
+        }
+      >
+        {rows.length === 0 ? (
+          <AdminEmptyState
+            icon={Star}
+            title={t("empty")}
+            subtitle={ts("emptySubtitle")}
+            onReset={
+              search || tab !== "all"
+                ? () => {
+                    setSearch("");
+                    setTab("all");
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <div className="divide-y divide-nk-border">
+            {rows.map((r) => {
+              const hidden = r.status === "HIDDEN";
+              const isBusy = busyId === r.id;
+              return (
+                <article
+                  key={r.id}
+                  className={cn(
+                    "flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between",
+                    hidden && "bg-nk-warm/30 opacity-75",
+                  )}
                 >
-                  <EyeOff className="size-3.5" aria-hidden="true" />
-                  {t("actHide")}
-                </Button>
-              )}
-            </div>
-          </article>
-        ))}
-        {isLoading ? (
-          <p className="p-5 text-sm text-nk-text-muted">Memuat ulasan...</p>
-        ) : rows.length === 0 ? (
-          <p className="p-5 text-sm text-nk-text-muted">{t("empty")}</p>
-        ) : null}
-      </AdminSection>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-nk-text">
+                        {r.authorName}
+                      </p>
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-nk-text tabular-nums">
+                        <Star
+                          className="size-3.5 fill-[#B47D18] text-[#B47D18]"
+                          aria-hidden="true"
+                        />
+                        {r.rating.toFixed(1)}
+                      </span>
+                      <span className="text-xs text-nk-text-muted">
+                        {r.propertyName} ·{" "}
+                        {r.createdAt
+                          ? formatReviewDate(r.createdAt, locale)
+                          : "—"}
+                      </span>
+                      {r.flagged && !hidden && (
+                        <StatusBadge color="red">{t("flaggedBadge")}</StatusBadge>
+                      )}
+                      {hidden ? (
+                        <StatusBadge color="gray">{t("hiddenBadge")}</StatusBadge>
+                      ) : (
+                        <StatusBadge color="green">
+                          {t("publishedBadge")}
+                        </StatusBadge>
+                      )}
+                    </div>
+
+                    <p className="max-w-3xl text-sm leading-relaxed text-nk-text">
+                      {r.body}
+                    </p>
+                  </div>
+
+                  <div className="shrink-0">
+                    {hidden ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={isBusy}
+                        onClick={() => handleToggleVisibility(r, "PUBLISHED")}
+                      >
+                        <Eye className="size-3.5" aria-hidden="true" />
+                        {t("actShow")}
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={isBusy}
+                        onClick={() => handleToggleVisibility(r, "HIDDEN")}
+                      >
+                        <EyeOff className="size-3.5" aria-hidden="true" />
+                        {t("actHide")}
+                      </Button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </AdminSurface>
     </AdminPageShell>
   );
 }

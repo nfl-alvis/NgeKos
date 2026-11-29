@@ -9,6 +9,7 @@ type Context = { params: Promise<{ id: string }> };
 const updateUserSchema = z.object({
   status: z.enum(["ACTIVE", "SUSPENDED", "BLOCKED"]).optional(),
   role: z.enum(["SEEKER", "OWNER", "ADMIN"]).optional(),
+  adminRole: z.enum(["SUPER", "VERIFIER", "FINANCE", "SUPPORT"]).optional(),
 });
 
 export const PATCH = withApi(async (request: Request, context: Context) => {
@@ -21,7 +22,7 @@ export const PATCH = withApi(async (request: Request, context: Context) => {
 
   const existing = await prisma.profile.findUnique({
     where: { id },
-    select: { id: true, email: true, fullName: true, role: true, status: true },
+    select: { id: true, email: true, fullName: true, role: true, adminRole: true, status: true },
   });
   if (!existing) {
     throw new ApiError(404, "USER_NOT_FOUND", "User not found.");
@@ -35,12 +36,14 @@ export const PATCH = withApi(async (request: Request, context: Context) => {
       data: {
         ...(input.status ? { status: input.status } : {}),
         ...(input.role ? { role: input.role } : {}),
+        ...(input.adminRole ? { adminRole: input.adminRole } : {}),
       },
       select: {
         id: true,
         email: true,
         fullName: true,
         role: true,
+        adminRole: true,
         status: true,
       },
     });
@@ -52,7 +55,7 @@ export const PATCH = withApi(async (request: Request, context: Context) => {
       action = "user.ban";
     } else if (input.status === "ACTIVE") {
       action = upd.role === "OWNER" ? "owner.reactivate" : "user.unban";
-    } else if (input.role) {
+    } else if (input.adminRole || input.role) {
       action = "admin.role";
     }
 
@@ -69,6 +72,9 @@ export const PATCH = withApi(async (request: Request, context: Context) => {
         newStatus: upd.status,
         previousRole: existing.role,
         newRole: upd.role,
+        ...(input.adminRole
+          ? { previousAdminRole: existing.adminRole, newAdminRole: upd.adminRole }
+          : {}),
       },
       request,
     });

@@ -1,16 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { CreditCard, Search, TrendingUp, Wallet } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { ArrowUpRight, CreditCard, RefreshCw } from "lucide-react";
+import AdminPageShell from "@/components/admin/AdminPageShell";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  AdminDirectorySkeleton,
+  AdminEmptyState,
+  AdminFilterTabs,
+  AdminGuardBanners,
+  AdminKpiStrip,
+  AdminSearchInput,
+  AdminSurface,
+} from "@/components/admin/AdminPrimitives";
+import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -19,11 +23,22 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import AdminPageShell, { AdminSection, AdminStat } from "@/components/admin/AdminPageShell";
-import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
-import { formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/lib/utils";
 
-export type TxStatus = "settlement" | "pending" | "expired" | "cancel" | "refund";
+type TxStatus = "settlement" | "pending" | "expired" | "cancel" | "refund";
+type FilterTab = "all" | "settlement" | "pending" | "expired" | "refund";
+
+interface PaymentRow {
+  id: string;
+  bookingId: string;
+  payer: string;
+  propertyName: string;
+  method: string;
+  amount: number;
+  fee: number;
+  status: TxStatus;
+  at: string;
+}
 
 const TX_COLOR: Record<TxStatus, StatusColor> = {
   settlement: "green",
@@ -38,165 +53,368 @@ const METHOD_LABEL: Record<string, string> = {
   "va-bni": "BNI VA",
   qris: "QRIS",
   gopay: "GoPay",
-  bank_transfer: "Transfer Bank",
+  bank_transfer: "Bank Transfer",
   midtrans: "Midtrans",
-  cash: "Tunai",
+  cash: "Cash",
 };
 
-function TxStatusBadge({ status }: { status: TxStatus }) {
-  const t = useTranslations("admin.payments");
-  const camel = status.charAt(0).toUpperCase() + status.slice(1);
-  return <StatusBadge color={TX_COLOR[status]}>{t(`st${camel}`)}</StatusBadge>;
+async function fetchPaymentsSnapshot(): Promise<
+  { kind: "ok"; items: PaymentRow[] } | { kind: "auth" | "server" }
+> {
+  try {
+    const res = await fetch("/api/admin/payments", { cache: "no-store" });
+    if (res.status === 401 || res.status === 403) return { kind: "auth" };
+    if (!res.ok) return { kind: "server" };
+
+    const json = (await res.json()) as { data?: PaymentRow[] };
+    return {
+      kind: "ok",
+      items: Array.isArray(json.data) ? json.data : [],
+    };
+  } catch {
+    return { kind: "server" };
+  }
 }
 
 export default function AdminPaymentsPage() {
   const t = useTranslations("admin.payments");
+  const ts = useTranslations("admin.shared");
   const locale = useLocale();
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<"all" | TxStatus>("all");
-  const [transactions, setTransactions] = useState<any[]>([]);
+
+  const [transactions, setTransactions] = useState<PaymentRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [authError, setAuthError] = useState<"auth" | "server" | null>(null);
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<FilterTab>("all");
+
+  const applyOutcome = useCallback(
+    (
+      outcome: { kind: "ok"; items: PaymentRow[] } | { kind: "auth" | "server" },
+    ) => {
+      if (outcome.kind === "ok") {
+        setAuthError(null);
+        setTransactions(outcome.items);
+      } else {
+        setAuthError(outcome.kind);
+        if (outcome.kind === "auth") setTransactions([]);
+      }
+      setIsLoading(false);
+    },
+    [],
+  );
+
+  const reloadPayments = useCallback(async () => {
+    setIsLoading(true);
+    setAuthError(null);
+    const outcome = await fetchPaymentsSnapshot();
+    applyOutcome(outcome);
+  }, [applyOutcome]);
 
   useEffect(() => {
-    fetch("/api/admin/payments")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (json?.data && Array.isArray(json.data)) {
-          setTransactions(json.data);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setIsLoading(false));
-  }, []);
+    let active = true;
+    fetchPaymentsSnapshot().then((outcome) => {
+      if (active) applyOutcome(outcome);
+    });
+    return () => {
+      active = false;
+    };
+  }, [applyOutcome]);
+
+  const metrics = useMemo(() => {
+    const settled = transactions.filter((x) => x.status === "settlement");
+    const pending = transactions.filter((x) => x.status === "pending");
+    const expired = transactions.filter(
+      (x) => x.status === "expired" || x.status === "cancel",
+    );
+    const refunded = transactions.filter((x) => x.status === "refund");
+    const gross = settled.reduce((sum, x) => sum + Number(x.amount || 0), 0);
+    const fee = settled.reduce((sum, x) => sum + Number(x.fee || 0), 0);
+
+    return {
+      total: transactions.length,
+      settledCount: settled.length,
+      pendingCount: pending.length,
+      expiredCount: expired.length,
+      refundCount: refunded.length,
+      gross,
+      fee,
+    };
+  }, [transactions]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return transactions
-      .filter((x) => (status === "all" ? true : x.status === status))
-      .filter((x) =>
-        q ? `${x.id} ${x.bookingId} ${x.payer} ${x.propertyName}`.toLowerCase().includes(q) : true
-      );
-  }, [transactions, search, status]);
+      .filter((x) => {
+        if (tab === "all") return true;
+        if (tab === "expired") {
+          return x.status === "expired" || x.status === "cancel";
+        }
+        return x.status === tab;
+      })
+      .filter((x) => {
+        if (!q) return true;
+        return [x.id, x.bookingId, x.payer, x.propertyName]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+      });
+  }, [transactions, tab, search]);
 
-  const settled = transactions.filter((x) => x.status === "settlement");
-  const gross = settled.reduce((a, x) => a + Number(x.amount || 0), 0);
-  const fee = settled.reduce((a, x) => a + Number(x.fee || 0), 0);
+  if (isLoading) {
+    return (
+      <AdminDirectorySkeleton
+        title={t("title")}
+        kpis={4}
+        rows={6}
+        actionButtons={2}
+      />
+    );
+  }
+
+  const dateLocale = locale === "id" ? "id-ID" : "en-GB";
+
+  const formatTimestamp = (iso: string) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "—";
+    return `${d.toLocaleDateString(dateLocale, {
+      day: "numeric",
+      month: "short",
+    })} · ${d.toLocaleTimeString(dateLocale, {
+      hour: "2-digit",
+      minute: "2-digit",
+    })}`;
+  };
+
+  const renderStatusLabel = (st: TxStatus) =>
+    t(`st${st.charAt(0).toUpperCase()}${st.slice(1)}`);
 
   return (
-    <AdminPageShell title={t("title")}>
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <AdminStat
-          label={t("statSettled")}
-          value={String(settled.length)}
-          icon={TrendingUp}
-          tint={{ card: "bg-[#E9F4EC]", icon: "bg-[#CFE8D6] text-[#2F6B3C]" }}
-          note={t("statSettledNote")}
-        />
-        <AdminStat
-          label={t("statGross")}
-          value={formatIDR(gross)}
-          icon={Wallet}
-          tint={{ card: "bg-[#E8EFF8]", icon: "bg-[#D3E0F0] text-[#33517C]" }}
-          note={t("statGrossNote", { fee: formatIDR(fee) })}
-        />
-        <AdminStat
-          label={t("statPending")}
-          value={String(transactions.filter((x) => x.status === "pending").length)}
-          icon={CreditCard}
-          tint={{ card: "bg-[#FBF3DC]", icon: "bg-[#F3E3B8] text-[#8A6A1F]" }}
-          note={t("statPendingNote")}
-        />
-      </div>
+    <AdminPageShell
+      title={t("title")}
+      badge={
+        <StatusBadge color="gray" className="tabular-nums">
+          {t("badgeCount", { count: metrics.total })}
+        </StatusBadge>
+      }
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" href="/admin/finance">
+            {t("financeLink")}
+            <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={reloadPayments}
+            disabled={isLoading}
+          >
+            <RefreshCw
+              className={cn("size-3.5", isLoading && "animate-spin")}
+              aria-hidden="true"
+            />
+            {ts("refreshBtn")}
+          </Button>
+        </div>
+      }
+    >
+      <AdminGuardBanners authError={authError} onRetry={reloadPayments} />
 
-      <AdminSection
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statSettled"),
+            value: metrics.settledCount,
+            note: t("statSettledNote"),
+            dot: metrics.settledCount > 0 ? "green" : undefined,
+          },
+          {
+            label: t("statGross"),
+            value: formatIDR(metrics.gross),
+            note: t("statGrossNote"),
+          },
+          {
+            label: t("statFee"),
+            value: formatIDR(metrics.fee),
+            note: t("statFeeNote"),
+          },
+          {
+            label: t("statPending"),
+            value: metrics.pendingCount + metrics.expiredCount + metrics.refundCount,
+            note: t("statPendingNote", { pending: metrics.pendingCount }),
+            dot: metrics.pendingCount > 0 ? "amber" : undefined,
+          },
+        ]}
+      />
+
+      <AdminSurface
         title={t("listTitle")}
-        right={
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted"
-                aria-hidden="true"
-              />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("searchPlaceholder")}
-                className="h-11 pl-9 md:h-9 md:w-64"
-              />
-            </div>
-            <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
-              <SelectTrigger className="h-11 w-44 md:h-9" aria-label={t("filterLabel")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("filterAll")}</SelectItem>
-                {(Object.keys(TX_COLOR) as TxStatus[]).map((s) => (
-                  <SelectItem key={s} value={s}>
-                    {t(`st${s.charAt(0).toUpperCase()}${s.slice(1)}`)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+        subtitle={t("listSubtitle")}
+        toolbar={
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <AdminSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t("searchPlaceholder")}
+            />
+            <AdminFilterTabs
+              ariaLabel={t("filterLabel")}
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                { id: "all", label: t("filterAll"), count: metrics.total },
+                {
+                  id: "settlement",
+                  label: t("filterSettlement"),
+                  count: metrics.settledCount,
+                },
+                {
+                  id: "pending",
+                  label: t("filterPending"),
+                  count: metrics.pendingCount,
+                },
+                {
+                  id: "expired",
+                  label: t("filterExpired"),
+                  count: metrics.expiredCount,
+                },
+                {
+                  id: "refund",
+                  label: t("filterRefund"),
+                  count: metrics.refundCount,
+                },
+              ]}
+            />
           </div>
         }
-        bodyClass="overflow-hidden"
       >
-        <div className="overflow-x-auto">
-          <Table className="w-full text-sm">
-            <TableHeader>
-              <TableRow className="border-b border-nk-border text-left text-xs text-nk-text-muted">
-                <TableHead className="px-4 py-3 font-medium">{t("colTxId")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colPayer")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colProperty")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colMethod")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colAmount")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colFee")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colStatus")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colTime")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+        {rows.length === 0 ? (
+          <AdminEmptyState
+            icon={CreditCard}
+            title={t("empty")}
+            subtitle={ts("emptySubtitle")}
+            onReset={
+              search || tab !== "all"
+                ? () => {
+                    setSearch("");
+                    setTab("all");
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <>
+            {/* Mobile cards (<lg) */}
+            <div className="divide-y divide-nk-border lg:hidden">
               {rows.map((x) => (
-                <TableRow key={x.id} className="border-b border-nk-border last:border-b-0">
-                  <TableCell className="px-4 py-3 font-mono text-xs text-nk-text-muted">{x.id}</TableCell>
-                  <TableCell className="px-4 py-3 text-nk-text">{x.payer}</TableCell>
-                  <TableCell className="px-4 py-3">
-                    <p className="truncate text-nk-text">{x.propertyName}</p>
-                    <p className="truncate font-mono text-[10px] text-nk-text-muted">{x.bookingId}</p>
-                  </TableCell>
-                  <TableCell className="px-4 py-3 text-nk-text-muted">
-                    {METHOD_LABEL[x.method?.toLowerCase()] || x.method || "VA"}
-                  </TableCell>
-                  <TableCell className="px-4 py-3 whitespace-nowrap tabular-nums text-nk-text">
-                    {formatIDR(x.amount)}
-                  </TableCell>
-                  <TableCell className="px-4 py-3 whitespace-nowrap tabular-nums text-nk-text-muted">
-                    {formatIDR(x.fee)}
-                  </TableCell>
-                  <TableCell className="px-4 py-3">
-                    <TxStatusBadge status={x.status} />
-                  </TableCell>
-                  <TableCell className="px-4 py-3 whitespace-nowrap text-nk-text-muted">
-                    {new Date(x.at).toLocaleDateString(locale === "id" ? "id-ID" : "en-GB", {
-                      day: "numeric",
-                      month: "short",
-                    })}{" "}
-                    {new Date(x.at).toLocaleTimeString(locale === "id" ? "id-ID" : "en-GB", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </TableCell>
-                </TableRow>
+                <article key={x.id} className="space-y-3 px-4 py-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-xs font-medium text-nk-text-muted">
+                        {x.id}
+                      </p>
+                      <p className="truncate text-sm font-semibold text-nk-text">
+                        {x.payer}
+                      </p>
+                      <p className="truncate text-xs text-nk-text-muted">
+                        {x.propertyName} · {x.bookingId}
+                      </p>
+                    </div>
+                    <StatusBadge color={TX_COLOR[x.status]}>
+                      {renderStatusLabel(x.status)}
+                    </StatusBadge>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-nk-text-muted">
+                      {METHOD_LABEL[x.method?.toLowerCase()] || x.method || "VA"} ·{" "}
+                      {formatTimestamp(x.at)}
+                    </span>
+                    <span className="font-semibold text-nk-text tabular-nums">
+                      {formatIDR(x.amount)}
+                    </span>
+                  </div>
+                </article>
               ))}
-            </TableBody>
-          </Table>
-          {isLoading ? (
-            <p className="p-5 text-sm text-nk-text-muted">Memuat data transaksi...</p>
-          ) : rows.length === 0 ? (
-            <p className="p-5 text-sm text-nk-text-muted">{t("empty")}</p>
-          ) : null}
-        </div>
-      </AdminSection>
+            </div>
+
+            {/* Desktop table (lg+) */}
+            <div className="hidden min-w-0 lg:block">
+              <Table className="w-full table-fixed text-sm">
+                <TableHeader>
+                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                    <TableHead className="w-[16%] px-5 py-3 font-medium">
+                      {t("colTxId")}
+                    </TableHead>
+                    <TableHead className="w-[15%] px-3 py-3 font-medium">
+                      {t("colPayer")}
+                    </TableHead>
+                    <TableHead className="w-[21%] px-3 py-3 font-medium">
+                      {t("colProperty")}
+                    </TableHead>
+                    <TableHead className="w-[9%] px-3 py-3 font-medium">
+                      {t("colMethod")}
+                    </TableHead>
+                    <TableHead className="w-[11%] px-3 py-3 text-right font-medium">
+                      {t("colAmount")}
+                    </TableHead>
+                    <TableHead className="w-[8%] px-3 py-3 text-right font-medium">
+                      {t("colFee")}
+                    </TableHead>
+                    <TableHead className="w-[9%] px-3 py-3 font-medium">
+                      {t("colStatus")}
+                    </TableHead>
+                    <TableHead className="w-[11%] px-4 py-3 text-right font-medium">
+                      {t("colTime")}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((x) => (
+                    <TableRow
+                      key={x.id}
+                      className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                    >
+                      <TableCell className="truncate px-5 py-3.5 font-mono text-xs text-nk-text-muted">
+                        {x.id}
+                      </TableCell>
+                      <TableCell className="truncate px-3 py-3.5 font-medium text-nk-text">
+                        {x.payer}
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5">
+                        <p className="truncate font-medium text-nk-text">
+                          {x.propertyName}
+                        </p>
+                        <p className="truncate text-xs text-nk-text-muted tabular-nums">
+                          {x.bookingId}
+                        </p>
+                      </TableCell>
+                      <TableCell className="truncate px-3 py-3.5 text-xs text-nk-text-muted">
+                        {METHOD_LABEL[x.method?.toLowerCase()] || x.method || "VA"}
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5 text-right font-medium whitespace-nowrap text-nk-text tabular-nums">
+                        {formatIDR(x.amount)}
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5 text-right text-xs whitespace-nowrap text-nk-text-muted tabular-nums">
+                        {formatIDR(x.fee)}
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5">
+                        <StatusBadge color={TX_COLOR[x.status]}>
+                          {renderStatusLabel(x.status)}
+                        </StatusBadge>
+                      </TableCell>
+                      <TableCell className="px-4 py-3.5 text-right text-xs whitespace-nowrap text-nk-text-muted tabular-nums">
+                        {formatTimestamp(x.at)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        )}
+      </AdminSurface>
     </AdminPageShell>
   );
 }

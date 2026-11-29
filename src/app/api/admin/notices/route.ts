@@ -65,10 +65,83 @@ export const POST = withApi(async (request: Request) => {
 
 export const GET = withApi(async () => {
   await requireUser(["ADMIN"]);
-  const notices = await prisma.notification.findMany({
-    where: { type: "ANNOUNCEMENT" },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-  });
-  return successResponse(notices);
+
+  const [notices, auditBroadcasts] = await Promise.all([
+    prisma.notification.findMany({
+      where: { type: "ANNOUNCEMENT" },
+      orderBy: { createdAt: "desc" },
+      take: 250,
+      select: {
+        id: true,
+        title: true,
+        body: true,
+        createdAt: true,
+      },
+    }),
+    prisma.auditLog.findMany({
+      where: { action: "notify.send", entityType: "NOTICE" },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+      select: {
+        id: true,
+        metadata: true,
+        createdAt: true,
+      },
+    }),
+  ]);
+
+  const auditMap = new Map<string, { target?: string; recipients?: number }>();
+  for (const log of auditBroadcasts) {
+    const meta = log.metadata as Record<string, unknown> | null;
+    const title = typeof meta?.title === "string" ? meta.title : "";
+    const body = typeof meta?.body === "string" ? meta.body : "";
+    const key = `${title}|${body}`;
+    if (title && !auditMap.has(key)) {
+      auditMap.set(key, {
+        target: typeof meta?.audience === "string" ? meta.audience : "semua",
+        recipients:
+          typeof meta?.recipients === "number" ? meta.recipients : undefined,
+      });
+    }
+  }
+
+  const grouped = new Map<
+    string,
+    {
+      id: string;
+      title: string;
+      body: string;
+      target: string;
+      count: number;
+      auditRecipients?: number;
+      sentAt: string;
+    }
+  >();
+
+  for (const n of notices) {
+    const bucket = n.createdAt.toISOString().slice(0, 16);
+    const exactKey = `${n.title}|${n.body}|${bucket}`;
+    const existing = grouped.get(exactKey);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      const meta = auditMap.get(`${n.title}|${n.body}`);
+      grouped.set(exactKey, {
+        id: n.id,
+        title: n.title,
+        body: n.body,
+        target: meta?.target ?? "semua",
+        count: 1,
+        auditRecipients: meta?.recipients,
+        sentAt: n.createdAt.toISOString(),
+      });
+    }
+  }
+
+  return successResponse(
+    [...grouped.values()].map(({ auditRecipients, count, ...rest }) => ({
+      ...rest,
+      recipients: auditRecipients ?? count,
+    })),
+  );
 });

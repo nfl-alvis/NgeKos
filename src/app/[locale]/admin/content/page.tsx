@@ -1,9 +1,28 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { Ban, CalendarDays, Eye, EyeOff, FileText, HelpCircle, Image as ImageIcon, MapPin } from "lucide-react";
-import Link from "next/link";
+import {
+  ArrowUpRight,
+  Ban,
+  Eye,
+  EyeOff,
+  FileText,
+  HelpCircle,
+  MapPin,
+  RefreshCw,
+} from "lucide-react";
+import AdminPageShell, { useAdminToast } from "@/components/admin/AdminPageShell";
+import {
+  AdminEmptyState,
+  AdminGuardBanners,
+  AdminKpiStrip,
+  AdminSurface,
+} from "@/components/admin/AdminPrimitives";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -12,162 +31,455 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import AdminPageShell, { AdminSection, useAdminToast } from "@/components/admin/AdminPageShell";
-import { StatusBadge } from "@/components/StatusBadge";
 import { formatReviewDate } from "@/lib/adminReviewStore";
-import {
-  faqGroups,
-  popularCities as staticCities,
-  policyDocs,
-} from "@/lib/data/adminData";
+import { faqGroups, policyDocs } from "@/lib/data/adminData";
+import { cn } from "@/lib/utils";
 
-/** Kelola banner, FAQ, kebijakan, dan kota populer. */
+interface CitySummary {
+  name: string;
+  propertyCount: number;
+  roomCount: number;
+  status: "tayang" | "disembunyikan";
+}
+
+interface ApiAdminProperty {
+  city?: string | null;
+  status?: string;
+  deletedAt?: string | null;
+  totalRooms?: number;
+}
+
+async function fetchCitiesSnapshot(): Promise<
+  { kind: "ok"; cities: CitySummary[] } | { kind: "auth" | "server" }
+> {
+  try {
+    const res = await fetch("/api/admin/properties", { cache: "no-store" });
+    if (res.status === 401 || res.status === 403) return { kind: "auth" };
+    if (!res.ok) return { kind: "server" };
+
+    const json = (await res.json()) as { data?: ApiAdminProperty[] };
+    const raw = Array.isArray(json.data) ? json.data : [];
+    const byCity = new Map<string, { propertyCount: number; roomCount: number }>();
+
+    for (const p of raw) {
+      if (p.deletedAt || p.status !== "VERIFIED") continue;
+      const cityName = p.city?.trim();
+      if (!cityName) continue;
+      const prev = byCity.get(cityName) ?? { propertyCount: 0, roomCount: 0 };
+      byCity.set(cityName, {
+        propertyCount: prev.propertyCount + 1,
+        roomCount: prev.roomCount + Number(p.totalRooms || 0),
+      });
+    }
+
+    const cities: CitySummary[] = [...byCity.entries()]
+      .sort((a, b) => b[1].propertyCount - a[1].propertyCount)
+      .map(([name, counts]) => ({
+        name,
+        propertyCount: counts.propertyCount,
+        roomCount: counts.roomCount,
+        status: "tayang",
+      }));
+
+    return { kind: "ok", cities };
+  } catch {
+    return { kind: "server" };
+  }
+}
+
+function ContentLoadingSkeleton({ title }: { title: string }) {
+  return (
+    <AdminPageShell
+      title={title}
+      actions={<Skeleton className="h-8 w-24 rounded-lg" />}
+    >
+      <div aria-busy="true" className="space-y-8">
+        <Card className="grid grid-cols-1 divide-y divide-nk-border overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="space-y-2.5 px-5 py-4">
+              <Skeleton className="h-3.5 w-28" />
+              <Skeleton className="h-7 w-16" />
+              <Skeleton className="h-3 w-36" />
+            </div>
+          ))}
+        </Card>
+
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          <Card>
+            <CardHeader className="space-y-1.5 border-b border-nk-border px-5 py-4">
+              <Skeleton className="h-5 w-36" />
+              <Skeleton className="h-3.5 w-64 max-w-full" />
+            </CardHeader>
+            <CardContent className="divide-y divide-nk-border p-0">
+              {[0, 1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="flex items-center justify-between gap-4 px-5 py-3.5"
+                >
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-4 w-12" />
+                  <Skeleton className="h-4 w-12" />
+                  <Skeleton className="h-6 w-20 rounded-full" />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <div className="space-y-6">
+            <Card>
+              <CardHeader className="space-y-1.5 border-b border-nk-border px-5 py-4">
+                <Skeleton className="h-5 w-32" />
+                <Skeleton className="h-3.5 w-56 max-w-full" />
+              </CardHeader>
+              <CardContent className="divide-y divide-nk-border p-0">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="flex items-center justify-between gap-4 px-5 py-3.5"
+                  >
+                    <Skeleton className="h-4 w-48" />
+                    <Skeleton className="h-3.5 w-24" />
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className="space-y-1.5 border-b border-nk-border px-5 py-4">
+                <Skeleton className="h-5 w-44" />
+                <Skeleton className="h-3.5 w-60 max-w-full" />
+              </CardHeader>
+              <CardContent className="divide-y divide-nk-border p-0">
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className="flex items-center justify-between gap-4 px-5 py-3.5"
+                  >
+                    <div className="space-y-1.5">
+                      <Skeleton className="h-4 w-40" />
+                      <Skeleton className="h-3 w-28" />
+                    </div>
+                    <Skeleton className="h-6 w-20 rounded-full" />
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      </div>
+    </AdminPageShell>
+  );
+}
+
 export default function AdminContentPage() {
   const t = useTranslations("admin.content");
+  const ts = useTranslations("admin.shared");
   const locale = useLocale();
   const { show } = useAdminToast();
-  const [cities, setCities] = useState(staticCities);
+
+  const [cities, setCities] = useState<CitySummary[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [authError, setAuthError] = useState<"auth" | "server" | null>(null);
+
+  const applyOutcome = useCallback(
+    (
+      outcome:
+        | { kind: "ok"; cities: CitySummary[] }
+        | { kind: "auth" | "server" },
+    ) => {
+      if (outcome.kind === "ok") {
+        setAuthError(null);
+        setCities(outcome.cities);
+      } else {
+        setAuthError(outcome.kind);
+        if (outcome.kind === "auth") setCities([]);
+      }
+      setIsLoading(false);
+    },
+    [],
+  );
+
+  const reloadContent = useCallback(async () => {
+    setIsLoading(true);
+    setAuthError(null);
+    const outcome = await fetchCitiesSnapshot();
+    applyOutcome(outcome);
+  }, [applyOutcome]);
 
   useEffect(() => {
-    fetch("/api/properties")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (json?.data && Array.isArray(json.data) && json.data.length > 0) {
-          const map = new Map<string, number>();
-          for (const p of json.data) {
-            const c = p.city || "Jakarta";
-            map.set(c, (map.get(c) ?? 0) + 1);
-          }
-          const dynamicCities = [...map.entries()].map(([name, count]) => ({
-            name,
-            propertyCount: count,
-            seekerCount: count * 25,
-            status: "tayang" as const,
-          }));
-          if (dynamicCities.length > 0) {
-            setCities(dynamicCities);
-          }
-        }
-      })
-      .catch(() => {});
-  }, []);
+    let active = true;
+    fetchCitiesSnapshot().then((outcome) => {
+      if (active) applyOutcome(outcome);
+    });
+    return () => {
+      active = false;
+    };
+  }, [applyOutcome]);
 
-  const toggleCityStatus = (name: string) => {
+  const metrics = useMemo(() => {
+    const shownCities = cities.filter((c) => c.status === "tayang").length;
+    const totalProperties = cities.reduce((sum, c) => sum + c.propertyCount, 0);
+    const totalRooms = cities.reduce((sum, c) => sum + c.roomCount, 0);
+    return { shownCities, totalProperties, totalRooms };
+  }, [cities]);
+
+  const toggleCityStatus = (cityName: string) => {
     setCities((prev) =>
       prev.map((c) => {
-        if (c.name !== name) return c;
-        const newStatus = c.status === "tayang" ? "disembunyikan" : "tayang";
+        if (c.name !== cityName) return c;
+        const nextStatus = c.status === "tayang" ? "disembunyikan" : "tayang";
         show(
-          newStatus === "tayang"
-            ? `${c.name} kini ditayangkan di halaman utama`
-            : `${c.name} kini disembunyikan dari halaman utama`
+          nextStatus === "tayang"
+            ? t("cityToggledShown", { city: c.name })
+            : t("cityToggledHidden", { city: c.name }),
         );
-        return { ...c, status: newStatus as "tayang" | "disembunyikan" };
-      })
+        return { ...c, status: nextStatus };
+      }),
     );
   };
 
-  return (
-    <AdminPageShell title={t("title")}>
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+  if (isLoading) {
+    return <ContentLoadingSkeleton title={t("title")} />;
+  }
 
-        {/* kota populer */}
-        <AdminSection title={t("cityTitle")} bodyClass="overflow-hidden">
-          <Table className="w-full text-sm">
-            <TableHeader>
-              <TableRow className="border-b border-nk-border text-left text-xs text-nk-text-muted">
-                <TableHead className="px-4 py-3 font-medium">{t("cityColName")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("cityColProperties")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("cityColSeekers")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colStatus")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {cities.map((c) => (
-                <TableRow key={c.name} className="border-b border-nk-border last:border-b-0">
-                  <TableCell className="px-4 py-3">
-                    <span className="flex items-center gap-2 font-medium text-nk-text">
-                      <MapPin className="size-3.5 text-nk-text-muted" aria-hidden="true" />
-                      {c.name}
-                    </span>
-                  </TableCell>
-                  <TableCell className="px-4 py-3 tabular-nums text-nk-text">{c.propertyCount}</TableCell>
-                  <TableCell className="px-4 py-3 tabular-nums text-nk-text">{c.seekerCount.toLocaleString(locale === "id" ? "id-ID" : "en-GB")}</TableCell>
-                  <TableCell className="px-4 py-3">
+  return (
+    <AdminPageShell
+      title={t("title")}
+      actions={
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={reloadContent}
+          disabled={isLoading}
+        >
+          <RefreshCw
+            className={cn("size-3.5", isLoading && "animate-spin")}
+            aria-hidden="true"
+          />
+          {ts("refreshBtn")}
+        </Button>
+      }
+    >
+      <AdminGuardBanners authError={authError} onRetry={reloadContent} />
+
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statCities"),
+            value: cities.length,
+            note: t("statCitiesNote", { shown: metrics.shownCities }),
+            dot: metrics.shownCities > 0 ? "green" : undefined,
+          },
+          {
+            label: t("statProperties"),
+            value: metrics.totalProperties,
+            note: t("statPropertiesNote", { rooms: metrics.totalRooms }),
+          },
+          {
+            label: t("statDocs"),
+            value: faqGroups.length + policyDocs.length,
+            note: t("statDocsNote", {
+              faqs: faqGroups.length,
+              docs: policyDocs.length,
+            }),
+          },
+        ]}
+      />
+
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        {/* City coverage */}
+        <AdminSurface title={t("cityTitle")} subtitle={t("citySubtitle")}>
+          {cities.length === 0 ? (
+            <AdminEmptyState icon={MapPin} title={ts("loadError")} />
+          ) : (
+            <>
+              <div className="divide-y divide-nk-border md:hidden">
+                {cities.map((c) => (
+                  <div
+                    key={c.name}
+                    className="flex items-center justify-between gap-3 px-4 py-3.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-1.5 font-medium text-nk-text">
+                        <MapPin
+                          className="size-3.5 shrink-0 text-nk-text-muted"
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{c.name}</span>
+                      </p>
+                      <p className="mt-0.5 text-xs text-nk-text-muted tabular-nums">
+                        {c.propertyCount} {t("cityColProperties")} ·{" "}
+                        {c.roomCount} {t("cityColRooms")}
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => toggleCityStatus(c.name)}
-                      className="cursor-pointer transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-nk-accent"
-                      title={c.status === "tayang" ? "Klik untuk sembunyikan" : "Klik untuk tayangkan"}
+                      className="inline-flex shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-nk-accent"
                     >
                       {c.status === "tayang" ? (
-                        <StatusBadge color="green"><span className="flex items-center gap-1"><Eye className="size-3" aria-hidden="true" />{t("cityShown")}</span></StatusBadge>
+                        <StatusBadge color="green" className="whitespace-nowrap">
+                          <Eye className="mr-1 size-3" aria-hidden="true" />
+                          {t("cityShown")}
+                        </StatusBadge>
                       ) : (
-                        <StatusBadge color="gray"><span className="flex items-center gap-1"><EyeOff className="size-3" aria-hidden="true" />{t("cityHidden")}</span></StatusBadge>
+                        <StatusBadge color="gray" className="whitespace-nowrap">
+                          <EyeOff className="mr-1 size-3" aria-hidden="true" />
+                          {t("cityHidden")}
+                        </StatusBadge>
                       )}
                     </button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </AdminSection>
-
-        {/* FAQ */}
-        <AdminSection title={t("faqTitle")} bodyClass="p-0">
-          {faqGroups.map((g, i) => (
-            <div
-              key={g.key}
-              className={`flex items-center justify-between gap-3 px-4 py-3.5 ${i < faqGroups.length - 1 ? "border-b border-nk-border" : ""}`}
-            >
-              <div className="flex items-center gap-2.5">
-                <HelpCircle className="size-4 shrink-0 text-nk-text-muted" aria-hidden="true" />
-                <p className="text-sm font-medium text-nk-text">{t(`faqGroup.${g.key}`)}</p>
+                  </div>
+                ))}
               </div>
-              <div className="flex items-center gap-3 text-xs text-nk-text-muted tabular-nums">
-                <span>{t("faqCount", { count: g.itemCount })}</span>
-                <span>{formatReviewDate(g.updatedAt, locale)}</span>
-              </div>
-            </div>
-          ))}
-          <div className="border-t border-nk-border p-4">
-            <Link
-              href="/faq"
-              className="inline-flex h-11 items-center rounded-md border border-nk-border px-4 text-sm text-nk-text transition-colors hover:bg-nk-warm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent md:h-9"
-            >
-              {t("faqOpen")}
-            </Link>
-          </div>
-        </AdminSection>
 
-        {/* kebijakan */}
-        <AdminSection title={t("policyTitle")} bodyClass="p-0">
-          {policyDocs.map((d, i) => (
-            <div
-              key={d.slug}
-              className={`flex items-center justify-between gap-3 px-4 py-3.5 ${i < policyDocs.length - 1 ? "border-b border-nk-border" : ""}`}
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <FileText className="size-4 shrink-0 text-nk-text-muted" aria-hidden="true" />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-nk-text">{t(`policyName.${d.slug}`)}</p>
-                  <p className="font-mono text-[10px] text-nk-text-muted">{d.version} · {formatReviewDate(d.updatedAt, locale)}</p>
+              <div className="hidden md:block">
+                <Table className="w-full text-sm">
+                  <TableHeader>
+                    <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                      <TableHead className="px-5 py-3 font-medium">
+                        {t("cityColName")}
+                      </TableHead>
+                      <TableHead className="px-3 py-3 text-right font-medium">
+                        {t("cityColProperties")}
+                      </TableHead>
+                      <TableHead className="px-3 py-3 text-right font-medium">
+                        {t("cityColRooms")}
+                      </TableHead>
+                      <TableHead className="px-5 py-3 text-right font-medium">
+                        {t("colStatus")}
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {cities.map((c) => (
+                      <TableRow
+                        key={c.name}
+                        className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                      >
+                        <TableCell className="px-5 py-3.5">
+                          <span className="flex items-center gap-2 font-medium text-nk-text">
+                            <MapPin
+                              className="size-3.5 shrink-0 text-nk-text-muted"
+                              aria-hidden="true"
+                            />
+                            <span>{c.name}</span>
+                          </span>
+                        </TableCell>
+                        <TableCell className="px-3 py-3.5 text-right text-nk-text tabular-nums">
+                          {c.propertyCount}
+                        </TableCell>
+                        <TableCell className="px-3 py-3.5 text-right text-nk-text-muted tabular-nums">
+                          {c.roomCount}
+                        </TableCell>
+                        <TableCell className="px-5 py-3.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => toggleCityStatus(c.name)}
+                            className="inline-flex rounded-full focus-visible:outline-2 focus-visible:outline-nk-accent"
+                          >
+                            {c.status === "tayang" ? (
+                              <StatusBadge
+                                color="green"
+                                className="whitespace-nowrap"
+                              >
+                                <Eye className="mr-1 size-3" aria-hidden="true" />
+                                {t("cityShown")}
+                              </StatusBadge>
+                            ) : (
+                              <StatusBadge
+                                color="gray"
+                                className="whitespace-nowrap"
+                              >
+                                <EyeOff
+                                  className="mr-1 size-3"
+                                  aria-hidden="true"
+                                />
+                                {t("cityHidden")}
+                              </StatusBadge>
+                            )}
+                          </button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
+          )}
+        </AdminSurface>
+
+        <div className="space-y-6">
+          {/* FAQ sections */}
+          <AdminSurface title={t("faqTitle")} subtitle={t("faqSubtitle")}>
+            <div className="divide-y divide-nk-border">
+              {faqGroups.map((g) => (
+                <div
+                  key={g.key}
+                  className="flex items-center justify-between gap-3 px-5 py-3.5"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <HelpCircle
+                      className="size-4 shrink-0 text-nk-text-muted"
+                      aria-hidden="true"
+                    />
+                    <p className="truncate text-sm font-medium text-nk-text">
+                      {t(`faqGroup.${g.key}`)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3 text-xs text-nk-text-muted tabular-nums">
+                    <span>{t("faqCount", { count: g.itemCount })}</span>
+                    <span>{formatReviewDate(g.updatedAt, locale)}</span>
+                  </div>
                 </div>
-              </div>
-              {d.status === "tayang" ? (
-                <StatusBadge color="green">{t("stTayang")}</StatusBadge>
-              ) : (
-                <StatusBadge color="yellow">{t("stDraft")}</StatusBadge>
-              )}
+              ))}
             </div>
-          ))}
-          <div className="border-t border-nk-border p-4">
-            <p className="flex items-center gap-2 text-xs text-nk-text-muted">
-              <Ban className="size-3.5" aria-hidden="true" />
-              {t("policyHint")}
-            </p>
-          </div>
-        </AdminSection>
+            <div className="border-t border-nk-border px-5 py-3.5">
+              <Button variant="outline" size="sm" href="/faq">
+                {t("faqOpen")}
+                <ArrowUpRight className="size-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </AdminSurface>
+
+          {/* Policy documents */}
+          <AdminSurface title={t("policyTitle")} subtitle={t("policySubtitle")}>
+            <div className="divide-y divide-nk-border">
+              {policyDocs.map((d) => (
+                <div
+                  key={d.slug}
+                  className="flex items-center justify-between gap-3 px-5 py-3.5"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <FileText
+                      className="size-4 shrink-0 text-nk-text-muted"
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-nk-text">
+                        {t(`policyName.${d.slug}`)}
+                      </p>
+                      <p className="text-xs text-nk-text-muted tabular-nums">
+                        {d.version} · {formatReviewDate(d.updatedAt, locale)}
+                      </p>
+                    </div>
+                  </div>
+                  <StatusBadge
+                    color={d.status === "tayang" ? "green" : "yellow"}
+                  >
+                    {d.status === "tayang" ? t("stTayang") : t("stDraft")}
+                  </StatusBadge>
+                </div>
+              ))}
+            </div>
+            <div className="border-t border-nk-border px-5 py-3.5">
+              <p className="flex items-center gap-2 text-xs text-nk-text-muted">
+                <Ban className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{t("policyHint")}</span>
+              </p>
+            </div>
+          </AdminSurface>
+        </div>
       </div>
     </AdminPageShell>
   );

@@ -1,30 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
+  ArrowUpRight,
   Banknote,
   CheckCircle2,
-  Clock,
   Eye,
+  Loader2,
   RefreshCw,
   Undo2,
   XCircle,
 } from "lucide-react";
+import AdminPageShell, { useAdminToast } from "@/components/admin/AdminPageShell";
+import {
+  AdminDirectorySkeleton,
+  AdminEmptyState,
+  AdminFilterTabs,
+  AdminGuardBanners,
+  AdminKpiStrip,
+  AdminSearchInput,
+  AdminSurface,
+} from "@/components/admin/AdminPrimitives";
+import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Tabs,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -33,14 +32,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import AdminPageShell, {
-  AdminSection,
-  AdminStat,
-  useAdminToast,
-} from "@/components/admin/AdminPageShell";
-import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
-import { formatIDR } from "@/lib/utils";
+import { Label } from "@/components/ui/label";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
 import { formatReviewDate } from "@/lib/adminReviewStore";
+import { cn, formatIDR } from "@/lib/utils";
+
+type RefundUiStatus = "diajukan" | "disetujui" | "ditolak" | "diproses" | "dibatalkan";
+type RefundTab = "diajukan" | "disetujui" | "ditolak" | "diproses";
 
 export interface RefundItem {
   id: string;
@@ -58,7 +64,7 @@ export interface RefundItem {
   reasonId: string;
   reasonEn: string;
   status: "PENDING" | "APPROVED" | "REJECTED" | "PROCESSED" | "CANCELLED";
-  uiStatus: "diajukan" | "disetujui" | "ditolak" | "diproses" | "dibatalkan";
+  uiStatus: RefundUiStatus;
   rejectionReason: string | null;
   adminNote: string | null;
   decidedAt: string | null;
@@ -77,126 +83,152 @@ export interface RefundItem {
   } | null;
 }
 
+interface RefundStats {
+  pendingCount: number;
+  openAmount: number;
+  approvedCount: number;
+  rejectedCount: number;
+  processedCount: number;
+}
+
+const EMPTY_STATS: RefundStats = {
+  pendingCount: 0,
+  openAmount: 0,
+  approvedCount: 0,
+  rejectedCount: 0,
+  processedCount: 0,
+};
+
 const STATUS_COLOR: Record<string, StatusColor> = {
   diajukan: "yellow",
   disetujui: "green",
   ditolak: "red",
-  diproses: "gray",
+  diproses: "blue",
   dibatalkan: "gray",
 };
 
-/**
- * Backend-persisted Admin Refunds Page.
- * Mengelola pengajuan refund dari database dengan transaksi atomik dan audit log.
- */
+async function fetchRefundsSnapshot(): Promise<
+  | { kind: "ok"; items: RefundItem[]; stats: RefundStats }
+  | { kind: "auth" | "server" }
+> {
+  try {
+    const res = await fetch("/api/admin/refunds?limit=100", {
+      cache: "no-store",
+    });
+    if (res.status === 401 || res.status === 403) return { kind: "auth" };
+    if (!res.ok) return { kind: "server" };
+    const json = (await res.json()) as {
+      data?: RefundItem[];
+      meta?: { stats?: RefundStats };
+    };
+    return {
+      kind: "ok",
+      items: Array.isArray(json.data) ? json.data : [],
+      stats: json.meta?.stats ?? EMPTY_STATS,
+    };
+  } catch {
+    return { kind: "server" };
+  }
+}
+
 export default function AdminRefundsPage() {
   const t = useTranslations("admin.refunds");
+  const ts = useTranslations("admin.shared");
   const locale = useLocale();
   const { show } = useAdminToast();
 
-  const [tab, setTab] = useState<"diajukan" | "disetujui" | "ditolak" | "diproses">("diajukan");
+  const [tab, setTab] = useState<RefundTab>("diajukan");
+  const [search, setSearch] = useState("");
   const [refunds, setRefunds] = useState<RefundItem[]>([]);
+  const [stats, setStats] = useState<RefundStats>(EMPTY_STATS);
   const [isLoading, setIsLoading] = useState(true);
+  const [authError, setAuthError] = useState<"auth" | "server" | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
-  const [stats, setStats] = useState({
-    pendingCount: 0,
-    openAmount: 0,
-    approvedCount: 0,
-    rejectedCount: 0,
-    processedCount: 0,
-  });
 
-  // Modal dialog states
   const [rejectingItem, setRejectingItem] = useState<RefundItem | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const [rejectError, setRejectError] = useState("");
+
   const [processingItem, setProcessingItem] = useState<RefundItem | null>(null);
   const [processNote, setProcessNote] = useState("");
   const [processError, setProcessError] = useState("");
+
   const [selectedItem, setSelectedItem] = useState<RefundItem | null>(null);
 
-  const fetchRefunds = useCallback(async () => {
-    try {
-      const res = await fetch("/api/admin/refunds?limit=100");
-      if (!res.ok) throw new Error("Failed to load refunds");
-      const json = await res.json();
-      if (json?.data && Array.isArray(json.data)) {
-        setRefunds(json.data);
+  const applyOutcome = useCallback(
+    (
+      outcome:
+        | { kind: "ok"; items: RefundItem[]; stats: RefundStats }
+        | { kind: "auth" | "server" },
+    ) => {
+      if (outcome.kind === "ok") {
+        setAuthError(null);
+        setRefunds(outcome.items);
+        setStats(outcome.stats);
+      } else {
+        setAuthError(outcome.kind);
+        if (outcome.kind === "auth") setRefunds([]);
       }
-      if (json?.meta?.stats) {
-        setStats(json.meta.stats);
-      }
-    } catch (err) {
-      console.error("Error fetching refunds:", err);
-      show("Gagal memuat daftar refund dari server");
-    } finally {
       setIsLoading(false);
-    }
-  }, [show]);
+    },
+    [],
+  );
+
+  const reloadRefunds = useCallback(async () => {
+    setIsLoading(true);
+    setAuthError(null);
+    const outcome = await fetchRefundsSnapshot();
+    applyOutcome(outcome);
+  }, [applyOutcome]);
+
+  const refreshQuietly = useCallback(async () => {
+    const outcome = await fetchRefundsSnapshot();
+    applyOutcome(outcome);
+  }, [applyOutcome]);
 
   useEffect(() => {
-    let ignore = false;
-    async function load() {
-      try {
-        const res = await fetch("/api/admin/refunds?limit=100");
-        if (!res.ok) throw new Error("Failed to load refunds");
-        const json = await res.json();
-        if (!ignore) {
-          if (json?.data && Array.isArray(json.data)) {
-            setRefunds(json.data);
-          }
-          if (json?.meta?.stats) {
-            setStats(json.meta.stats);
-          }
-        }
-      } catch (err) {
-        if (!ignore) {
-          console.error("Error fetching refunds:", err);
-          show("Gagal memuat daftar refund dari server");
-        }
-      } finally {
-        if (!ignore) {
-          setIsLoading(false);
-        }
-      }
-    }
-    load();
+    let active = true;
+    fetchRefundsSnapshot().then((outcome) => {
+      if (active) applyOutcome(outcome);
+    });
     return () => {
-      ignore = true;
+      active = false;
     };
-  }, [show]);
+  }, [applyOutcome]);
 
-  const shown = refunds.filter((r) => r.uiStatus === tab);
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return refunds
+      .filter((r) => r.uiStatus === tab)
+      .filter((r) => {
+        if (!q) return true;
+        return [r.id, r.bookingId, r.user, r.userEmail, r.propertyName, r.reason]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+      });
+  }, [refunds, tab, search]);
 
-  const count = (s: string) => {
-    if (s === "diajukan") return stats.pendingCount;
-    if (s === "disetujui") return stats.approvedCount;
-    if (s === "ditolak") return stats.rejectedCount;
-    if (s === "diproses") return stats.processedCount;
-    return refunds.filter((x) => x.uiStatus === s).length;
-  };
+  const statusLabel = (uiStatus: string) =>
+    t(`st${uiStatus.charAt(0).toUpperCase()}${uiStatus.slice(1)}`);
 
   const handleApprove = async (r: RefundItem) => {
     setActionLoadingId(r.id);
     try {
       const res = await fetch(`/api/admin/refunds/${r.id}`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Origin: window.location.origin,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ decision: "APPROVED" }),
       });
-
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json?.error?.message || "Gagal menyetujui refund");
+        throw new Error(json?.error?.message || ts("updateError"));
       }
-
       show(t("toastApproved", { id: r.bookingId || r.id }));
-      await fetchRefunds();
-    } catch (err: unknown) {
-      show(err instanceof Error ? err.message : "Gagal menyetujui refund");
+      await refreshQuietly();
+    } catch (err) {
+      show(err instanceof Error ? err.message : ts("updateError"), "error");
     } finally {
       setActionLoadingId(null);
     }
@@ -206,7 +238,7 @@ export default function AdminRefundsPage() {
     if (!rejectingItem) return;
     const reasonTrimmed = rejectionReason.trim();
     if (reasonTrimmed.length < 3) {
-      setRejectError("Alasan penolakan minimal 3 karakter");
+      setRejectError(t("rejectReasonMin"));
       return;
     }
 
@@ -215,27 +247,22 @@ export default function AdminRefundsPage() {
     try {
       const res = await fetch(`/api/admin/refunds/${rejectingItem.id}`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Origin: window.location.origin,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           decision: "REJECTED",
           reason: reasonTrimmed,
         }),
       });
-
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json?.error?.message || "Gagal menolak refund");
+        throw new Error(json?.error?.message || ts("updateError"));
       }
-
       show(t("toastRejected", { id: rejectingItem.bookingId || rejectingItem.id }));
       setRejectingItem(null);
       setRejectionReason("");
-      await fetchRefunds();
-    } catch (err: unknown) {
-      setRejectError(err instanceof Error ? err.message : "Gagal menolak refund");
+      await refreshQuietly();
+    } catch (err) {
+      setRejectError(err instanceof Error ? err.message : ts("updateError"));
     } finally {
       setActionLoadingId(null);
     }
@@ -248,290 +275,446 @@ export default function AdminRefundsPage() {
     try {
       const res = await fetch(`/api/admin/refunds/${processingItem.id}`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Origin: window.location.origin,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           decision: "PROCESSED",
           adminNote: processNote.trim() || undefined,
         }),
       });
-
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json?.error?.message || "Gagal menandai refund selesai");
+        throw new Error(json?.error?.message || ts("updateError"));
       }
-
-      show(t("toastProcessed", { id: processingItem.bookingId || processingItem.id }));
+      show(
+        t("toastProcessed", { id: processingItem.bookingId || processingItem.id }),
+      );
       setProcessingItem(null);
       setProcessNote("");
-      await fetchRefunds();
-    } catch (err: unknown) {
-      setProcessError(err instanceof Error ? err.message : "Gagal menandai refund selesai");
+      await refreshQuietly();
+    } catch (err) {
+      setProcessError(err instanceof Error ? err.message : ts("updateError"));
     } finally {
       setActionLoadingId(null);
     }
   };
 
+  if (isLoading) {
+    return (
+      <AdminDirectorySkeleton
+        title={t("title")}
+        kpis={4}
+        rows={5}
+        actionButtons={2}
+      />
+    );
+  }
+
   return (
-    <AdminPageShell title={t("title")}>
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-4">
-        <AdminStat
-          label={t("statOpen")}
-          value={String(stats.pendingCount)}
-          icon={Clock}
-          tint={{ card: "bg-[#FBF3DC]", icon: "bg-[#F3E3B8] text-[#8A6A1F]" }}
-          note={t("statOpenNote", { amount: formatIDR(stats.openAmount) })}
-        />
-        <AdminStat
-          label={t("statApproved")}
-          value={String(stats.approvedCount)}
-          icon={CheckCircle2}
-          tint={{ card: "bg-[#E9F4EC]", icon: "bg-[#CFE8D6] text-[#2F6B3C]" }}
-        />
-        <AdminStat
-          label={t("statRejected")}
-          value={String(stats.rejectedCount)}
-          icon={XCircle}
-          tint={{ card: "bg-[#FAEAE8]", icon: "bg-[#F3D7D3] text-[#9C3B32]" }}
-        />
-        <AdminStat
-          label={t("stDiproses")}
-          value={String(stats.processedCount)}
-          icon={Banknote}
-          tint={{ card: "bg-[#F0F4F8]", icon: "bg-[#D9E2EC] text-[#334E68]" }}
-        />
-      </div>
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className="w-full sm:w-auto">
-          <TabsList className="bg-nk-section">
-            {(["diajukan", "disetujui", "ditolak", "diproses"] as const).map((s) => (
-              <TabsTrigger key={s} value={s} className="text-xs">
-                {t(`st${s.charAt(0).toUpperCase()}${s.slice(1)}`)}
-                <span className="ml-1.5 tabular-nums text-nk-text-muted">{count(s)}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={fetchRefunds}
-          disabled={isLoading}
-          className="h-8 gap-1.5 text-xs text-nk-text"
+    <AdminPageShell
+      title={t("title")}
+      badge={
+        <StatusBadge
+          color={stats.pendingCount > 0 ? "yellow" : "green"}
+          className="tabular-nums"
         >
-          <RefreshCw className={`size-3.5 ${isLoading ? "animate-spin" : ""}`} />
-          <span>Refresh</span>
-        </Button>
-      </div>
+          {stats.pendingCount > 0
+            ? t("badgePending", { count: stats.pendingCount })
+            : t("badgeClear")}
+        </StatusBadge>
+      }
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" href="/admin/finance">
+            {t("financeLink")}
+            <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={reloadRefunds}
+            disabled={isLoading}
+          >
+            <RefreshCw
+              className={cn("size-3.5", isLoading && "animate-spin")}
+              aria-hidden="true"
+            />
+            {ts("refreshBtn")}
+          </Button>
+        </div>
+      }
+    >
+      <AdminGuardBanners authError={authError} onRetry={reloadRefunds} />
 
-      <AdminSection title={t("listTitle")} bodyClass="overflow-hidden">
-        <div className="overflow-x-auto">
-          <Table className="w-full text-sm">
-            <TableHeader>
-              <TableRow className="border-b border-nk-border text-left text-xs text-nk-text-muted">
-                <TableHead className="px-4 py-3 font-medium">{t("colId")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colUser")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colProperty")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colReason")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colAmount")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colDate")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colStatus")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colAction")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statOpen"),
+            value: stats.pendingCount,
+            note: t("statOpenNote", { amount: formatIDR(stats.openAmount) }),
+            dot: stats.pendingCount > 0 ? "amber" : undefined,
+          },
+          {
+            label: t("statApproved"),
+            value: stats.approvedCount,
+            note: t("statApprovedNote"),
+            dot: stats.approvedCount > 0 ? "green" : undefined,
+          },
+          {
+            label: t("statRejected"),
+            value: stats.rejectedCount,
+            note: t("statRejectedNote"),
+          },
+          {
+            label: t("statDisbursed"),
+            value: stats.processedCount,
+            note: t("statDisbursedNote"),
+          },
+        ]}
+      />
+
+      <AdminSurface
+        title={t("listTitle")}
+        subtitle={t("listSubtitle")}
+        toolbar={
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <AdminSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t("searchPlaceholder")}
+            />
+            <AdminFilterTabs
+              ariaLabel={t("filterLabel")}
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                {
+                  id: "diajukan",
+                  label: t("stDiajukan"),
+                  count: stats.pendingCount,
+                },
+                {
+                  id: "disetujui",
+                  label: t("stDisetujui"),
+                  count: stats.approvedCount,
+                },
+                {
+                  id: "ditolak",
+                  label: t("stDitolak"),
+                  count: stats.rejectedCount,
+                },
+                {
+                  id: "diproses",
+                  label: t("stDiproses"),
+                  count: stats.processedCount,
+                },
+              ]}
+            />
+          </div>
+        }
+      >
+        {shown.length === 0 ? (
+          <AdminEmptyState
+            icon={Undo2}
+            title={t("empty")}
+            subtitle={search ? ts("emptySubtitle") : undefined}
+            onReset={search ? () => setSearch("") : undefined}
+          />
+        ) : (
+          <>
+            {/* Mobile cards (<lg) */}
+            <div className="divide-y divide-nk-border lg:hidden">
               {shown.map((r) => {
                 const isItemLoading = actionLoadingId === r.id;
                 return (
-                  <TableRow key={r.id} className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40">
-                    <TableCell className="px-4 py-3 font-mono text-xs text-nk-text-muted">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedItem(r)}
-                        className="hover:underline hover:text-nk-accent"
-                        title="Lihat detail"
-                      >
-                        {r.id.slice(0, 8)}...
-                      </button>
-                    </TableCell>
-                    <TableCell className="px-4 py-3">
-                      <p className="truncate font-medium text-nk-text">{r.user}</p>
-                      <p className="truncate font-mono text-[10px] text-nk-text-muted">{r.bookingId}</p>
-                    </TableCell>
-                    <TableCell className="px-4 py-3 text-nk-text">{r.propertyName}</TableCell>
-                    <TableCell className="max-w-60 px-4 py-3">
-                      <p className="line-clamp-2 text-xs text-nk-text-muted">{r.reason}</p>
-                      {r.rejectionReason && (
-                        <p className="mt-1 line-clamp-1 text-[11px] text-[#9C3B32]">
-                          Alasan ditolak: {r.rejectionReason}
+                  <article key={r.id} className="space-y-3 px-4 py-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-mono text-xs text-nk-text-muted">
+                          {r.bookingId}
                         </p>
-                      )}
-                    </TableCell>
-                    <TableCell className="px-4 py-3 whitespace-nowrap tabular-nums font-medium text-nk-text">
-                      {formatIDR(r.amount)}
-                    </TableCell>
-                    <TableCell className="px-4 py-3 whitespace-nowrap text-nk-text-muted">
-                      {formatReviewDate(r.requestedAt, locale)}
-                    </TableCell>
-                    <TableCell className="px-4 py-3">
-                      <StatusBadge color={STATUS_COLOR[r.uiStatus]}>
-                        {t(`st${r.uiStatus.charAt(0).toUpperCase()}${r.uiStatus.slice(1)}`)}
+                        <p className="truncate text-sm font-semibold text-nk-text">
+                          {r.user}
+                        </p>
+                        <p className="truncate text-xs text-nk-text-muted">
+                          {r.propertyName} ·{" "}
+                          {formatReviewDate(r.requestedAt, locale)}
+                        </p>
+                      </div>
+                      <StatusBadge color={STATUS_COLOR[r.uiStatus] ?? "gray"}>
+                        {statusLabel(r.uiStatus)}
                       </StatusBadge>
-                    </TableCell>
-                    <TableCell className="px-4 py-3">
-                      {r.uiStatus === "diajukan" ? (
-                        <div className="flex items-center gap-2">
+                    </div>
+
+                    <p className="text-xs text-nk-text-muted">{r.reason}</p>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="text-sm font-semibold text-nk-text tabular-nums">
+                        {formatIDR(r.amount)}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {r.uiStatus === "diajukan" && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="success"
+                              disabled={isItemLoading}
+                              onClick={() => handleApprove(r)}
+                            >
+                              {t("approve")}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              disabled={isItemLoading}
+                              onClick={() => {
+                                setRejectingItem(r);
+                                setRejectionReason("");
+                                setRejectError("");
+                              }}
+                            >
+                              {t("reject")}
+                            </Button>
+                          </>
+                        )}
+                        {r.uiStatus === "disetujui" && (
                           <Button
                             size="sm"
                             disabled={isItemLoading}
-                            className="h-8 bg-[#2F6B3C] px-3 text-xs text-white hover:bg-[#275a32] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent"
-                            onClick={() => handleApprove(r)}
-                          >
-                            <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                            {t("approve")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={isItemLoading}
-                            className="h-8 border-[#EBC4C0] px-3 text-xs text-[#9C3B32] hover:bg-[#FAEAE8] hover:text-[#9C3B32] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent"
-                            onClick={() => {
-                              setRejectingItem(r);
-                              setRejectionReason("");
-                              setRejectError("");
-                            }}
-                          >
-                            <XCircle className="size-3.5" aria-hidden="true" />
-                            {t("reject")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="size-8 p-0 text-nk-text-muted hover:text-nk-text"
-                            onClick={() => setSelectedItem(r)}
-                            aria-label="Detail"
-                          >
-                            <Eye className="size-3.5" />
-                          </Button>
-                        </div>
-                      ) : r.uiStatus === "disetujui" ? (
-                        <div className="flex items-center gap-2">
-                          <Button
-                            size="sm"
-                            disabled={isItemLoading}
-                            className="h-8 bg-[#334E68] px-3 text-xs text-white hover:bg-[#243B53]"
                             onClick={() => {
                               setProcessingItem(r);
                               setProcessNote("");
                               setProcessError("");
                             }}
-                            aria-label="Tandai pencairan manual selesai"
                           >
-                            <Banknote className="size-3.5 mr-1" />
                             {t("markProcessed")}
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="size-8 p-0 text-nk-text-muted hover:text-nk-text"
-                            onClick={() => setSelectedItem(r)}
-                            aria-label="Detail"
-                          >
-                            <Eye className="size-3.5" />
-                          </Button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <span className="flex items-center gap-1 text-xs text-nk-text-muted">
-                            <Undo2 className="size-3.5" aria-hidden="true" />
-                            {t("done")}
-                          </span>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="size-8 p-0 text-nk-text-muted hover:text-nk-text"
-                            onClick={() => setSelectedItem(r)}
-                            aria-label="Detail"
-                          >
-                            <Eye className="size-3.5" />
-                          </Button>
-                        </div>
-                      )}
-                    </TableCell>
-                  </TableRow>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setSelectedItem(r)}
+                        >
+                          {t("viewDetail")}
+                        </Button>
+                      </div>
+                    </div>
+                  </article>
                 );
               })}
-            </TableBody>
-          </Table>
+            </div>
 
-          {isLoading ? (
-            <p className="p-5 text-sm text-nk-text-muted">Memuat permohonan pengembalian dana dari server...</p>
-          ) : shown.length === 0 ? (
-            <p className="p-5 text-sm text-nk-text-muted">{t("empty")}</p>
-          ) : null}
-        </div>
-      </AdminSection>
+            {/* Desktop table (lg+) */}
+            <div className="hidden min-w-0 lg:block">
+              <Table className="w-full table-fixed text-sm">
+                <TableHeader>
+                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                    <TableHead className="w-[15%] px-5 py-3 font-medium">
+                      {t("colId")}
+                    </TableHead>
+                    <TableHead className="w-[16%] px-3 py-3 font-medium">
+                      {t("colUser")}
+                    </TableHead>
+                    <TableHead className="w-[16%] px-3 py-3 font-medium">
+                      {t("colProperty")}
+                    </TableHead>
+                    <TableHead className="w-[18%] px-3 py-3 font-medium">
+                      {t("colReason")}
+                    </TableHead>
+                    <TableHead className="w-[11%] px-3 py-3 text-right font-medium">
+                      {t("colAmount")}
+                    </TableHead>
+                    <TableHead className="w-[10%] px-3 py-3 font-medium">
+                      {t("colStatus")}
+                    </TableHead>
+                    <TableHead className="w-[14%] px-4 py-3 text-right font-medium">
+                      {t("colAction")}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {shown.map((r) => {
+                    const isItemLoading = actionLoadingId === r.id;
+                    return (
+                      <TableRow
+                        key={r.id}
+                        className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                      >
+                        <TableCell className="px-5 py-3.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedItem(r)}
+                            className="block truncate font-mono text-xs font-medium text-nk-text hover:underline focus-visible:outline-2 focus-visible:outline-nk-accent"
+                          >
+                            {r.bookingId || r.id.slice(0, 8)}
+                          </button>
+                          <p className="text-xs text-nk-text-muted tabular-nums">
+                            {formatReviewDate(r.requestedAt, locale)}
+                          </p>
+                        </TableCell>
+                        <TableCell className="px-3 py-3.5">
+                          <p className="truncate font-medium text-nk-text">
+                            {r.user}
+                          </p>
+                          <p className="truncate text-xs text-nk-text-muted">
+                            {r.userEmail}
+                          </p>
+                        </TableCell>
+                        <TableCell className="truncate px-3 py-3.5 text-nk-text">
+                          {r.propertyName}
+                        </TableCell>
+                        <TableCell className="px-3 py-3.5">
+                          <p className="line-clamp-2 text-xs text-nk-text-muted">
+                            {r.reason}
+                          </p>
+                          {r.rejectionReason && (
+                            <p className="mt-1 truncate text-xs text-[#9C3B32]">
+                              {t("rejectedNotePrefix", {
+                                reason: r.rejectionReason,
+                              })}
+                            </p>
+                          )}
+                        </TableCell>
+                        <TableCell className="px-3 py-3.5 text-right font-medium whitespace-nowrap text-nk-text tabular-nums">
+                          {formatIDR(r.amount)}
+                        </TableCell>
+                        <TableCell className="px-3 py-3.5">
+                          <StatusBadge
+                            color={STATUS_COLOR[r.uiStatus] ?? "gray"}
+                          >
+                            {statusLabel(r.uiStatus)}
+                          </StatusBadge>
+                        </TableCell>
+                        <TableCell className="px-4 py-3.5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {r.uiStatus === "diajukan" && (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="success"
+                                  disabled={isItemLoading}
+                                  onClick={() => handleApprove(r)}
+                                >
+                                  <CheckCircle2
+                                    className="size-3.5"
+                                    aria-hidden="true"
+                                  />
+                                  {t("approve")}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="destructive"
+                                  disabled={isItemLoading}
+                                  onClick={() => {
+                                    setRejectingItem(r);
+                                    setRejectionReason("");
+                                    setRejectError("");
+                                  }}
+                                >
+                                  <XCircle
+                                    className="size-3.5"
+                                    aria-hidden="true"
+                                  />
+                                  {t("reject")}
+                                </Button>
+                              </>
+                            )}
+                            {r.uiStatus === "disetujui" && (
+                              <Button
+                                size="sm"
+                                disabled={isItemLoading}
+                                onClick={() => {
+                                  setProcessingItem(r);
+                                  setProcessNote("");
+                                  setProcessError("");
+                                }}
+                              >
+                                <Banknote
+                                  className="size-3.5"
+                                  aria-hidden="true"
+                                />
+                                {t("markProcessed")}
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label={`${t("viewDetail")}: ${r.bookingId}`}
+                              onClick={() => setSelectedItem(r)}
+                            >
+                              <Eye className="size-3.5" aria-hidden="true" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        )}
+      </AdminSurface>
 
       {/* Reject Reason Dialog */}
       <Dialog
-        open={!!rejectingItem}
+        open={Boolean(rejectingItem)}
         onOpenChange={(open) => {
-          if (!open) {
+          if (!open && actionLoadingId !== rejectingItem?.id) {
             setRejectingItem(null);
             setRejectionReason("");
             setRejectError("");
           }
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="border-nk-border bg-nk-surface sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{t("dialogRejectTitle")}</DialogTitle>
             <DialogDescription>{t("dialogRejectDesc")}</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 py-2">
-            <div>
-              <p className="text-xs font-medium text-nk-text">Booking / ID</p>
-              <p className="font-mono text-xs text-nk-text-muted">
-                {rejectingItem?.bookingId} ({rejectingItem?.id})
-              </p>
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-nk-border bg-nk-bg/60 p-3">
+              <div>
+                <p className="text-nk-text-muted">{t("labelBookingId")}</p>
+                <p className="mt-0.5 font-mono font-medium text-nk-text">
+                  {rejectingItem?.bookingId}
+                </p>
+              </div>
+              <div className="tabular-nums">
+                <p className="text-nk-text-muted">{t("labelRefundAmount")}</p>
+                <p className="mt-0.5 font-semibold text-nk-text">
+                  {formatIDR(rejectingItem?.amount ?? 0)}
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-xs font-medium text-nk-text">Nominal Refund</p>
-              <p className="text-sm font-semibold text-nk-text">
-                {formatIDR(rejectingItem?.amount ?? 0)}
-              </p>
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="rejection-reason" className="text-xs font-medium text-nk-text">
-                {t("dialogRejectReason")} <span className="text-red-500">*</span>
-              </label>
-              <textarea
+
+            <div className="grid gap-2">
+              <Label htmlFor="rejection-reason">{t("dialogRejectReason")}</Label>
+              <Textarea
                 id="rejection-reason"
                 rows={3}
                 value={rejectionReason}
-                onChange={(e) => setRejectionReason(e.target.value)}
+                onChange={(e) => {
+                  setRejectionReason(e.target.value);
+                  if (rejectError) setRejectError("");
+                }}
                 placeholder={t("dialogRejectPlaceholder")}
-                className="w-full rounded-md border border-nk-border bg-nk-surface p-2.5 text-xs text-nk-text placeholder:text-nk-text-muted focus:border-nk-accent focus:outline-none focus:ring-1 focus:ring-nk-accent"
+                aria-invalid={Boolean(rejectError)}
               />
-              {rejectError && <p className="text-xs text-red-600">{rejectError}</p>}
+              {rejectError && (
+                <p className="text-xs text-[#9C3B32]">{rejectError}</p>
+              )}
             </div>
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-0">
+          <DialogFooter>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => {
-                setRejectingItem(null);
-                setRejectionReason("");
-                setRejectError("");
-              }}
+              disabled={actionLoadingId === rejectingItem?.id}
+              onClick={() => setRejectingItem(null)}
             >
               {t("dialogCancel")}
             </Button>
@@ -540,9 +723,14 @@ export default function AdminRefundsPage() {
               size="sm"
               disabled={actionLoadingId === rejectingItem?.id}
               onClick={handleConfirmReject}
-              className="bg-[#9C3B32] text-white hover:bg-[#852E26]"
+              className="bg-[#9C3B32] text-white hover:bg-[#7f2f28]"
             >
-              {actionLoadingId === rejectingItem?.id ? "Memproses..." : t("dialogConfirmReject")}
+              {actionLoadingId === rejectingItem?.id && (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              )}
+              {actionLoadingId === rejectingItem?.id
+                ? t("btnProcessing")
+                : t("dialogConfirmReject")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -550,68 +738,65 @@ export default function AdminRefundsPage() {
 
       {/* Manual Disbursement Process Dialog */}
       <Dialog
-        open={!!processingItem}
+        open={Boolean(processingItem)}
         onOpenChange={(open) => {
-          if (!open) {
+          if (!open && actionLoadingId !== processingItem?.id) {
             setProcessingItem(null);
             setProcessNote("");
             setProcessError("");
           }
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="border-nk-border bg-nk-surface sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Konfirmasi Pencairan Refund Manual</DialogTitle>
-            <DialogDescription>
-              Pastikan dana telah ditransfer secara manual ke rekening penyewa sebelum menandai transaksi ini selesai.
-            </DialogDescription>
+            <DialogTitle>{t("dialogProcessTitle")}</DialogTitle>
+            <DialogDescription>{t("dialogProcessDesc")}</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 py-2">
-            <div>
-              <p className="text-xs font-medium text-nk-text">Booking / ID</p>
-              <p className="font-mono text-xs text-nk-text-muted">
-                {processingItem?.bookingId} ({processingItem?.id})
-              </p>
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-nk-border bg-nk-bg/60 p-3">
+              <div>
+                <p className="text-nk-text-muted">{t("labelBookingId")}</p>
+                <p className="mt-0.5 font-mono font-medium text-nk-text">
+                  {processingItem?.bookingId}
+                </p>
+              </div>
+              <div className="tabular-nums">
+                <p className="text-nk-text-muted">{t("labelRefundAmount")}</p>
+                <p className="mt-0.5 font-semibold text-nk-text">
+                  {formatIDR(processingItem?.amount ?? 0)}
+                </p>
+              </div>
+              <div className="col-span-2">
+                <p className="text-nk-text-muted">{t("labelTenant")}</p>
+                <p className="mt-0.5 font-medium text-nk-text">
+                  {processingItem?.user} ({processingItem?.userEmail})
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-xs font-medium text-nk-text">Penyewa</p>
-              <p className="text-xs text-nk-text">
-                {processingItem?.user} ({processingItem?.userEmail})
-              </p>
-            </div>
-            <div>
-              <p className="text-xs font-medium text-nk-text">Nominal yang Dicairkan</p>
-              <p className="text-sm font-semibold text-nk-text">
-                {formatIDR(processingItem?.amount ?? 0)}
-              </p>
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="process-note" className="text-xs font-medium text-nk-text">
-                Nomor Referensi Transfer / Bukti Mutasi Bank
-              </label>
-              <textarea
+
+            <div className="grid gap-2">
+              <Label htmlFor="process-note">{t("labelProcessNote")}</Label>
+              <Textarea
                 id="process-note"
                 rows={2}
                 value={processNote}
                 onChange={(e) => setProcessNote(e.target.value)}
-                placeholder="Contoh: Transfer BCA Ref: 20261103-987654 atau TRX-BCA-123456"
-                className="w-full rounded-md border border-nk-border bg-nk-surface p-2.5 text-xs text-nk-text placeholder:text-nk-text-muted focus:border-nk-accent focus:outline-none focus:ring-1 focus:ring-nk-accent"
+                placeholder={t("placeholderProcessNote")}
               />
-              {processError && <p className="text-xs text-red-600">{processError}</p>}
+              {processError && (
+                <p className="text-xs text-[#9C3B32]">{processError}</p>
+              )}
             </div>
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-0">
+          <DialogFooter>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => {
-                setProcessingItem(null);
-                setProcessNote("");
-                setProcessError("");
-              }}
+              disabled={actionLoadingId === processingItem?.id}
+              onClick={() => setProcessingItem(null)}
             >
               {t("dialogCancel")}
             </Button>
@@ -620,81 +805,105 @@ export default function AdminRefundsPage() {
               size="sm"
               disabled={actionLoadingId === processingItem?.id}
               onClick={handleConfirmProcess}
-              className="bg-[#334E68] text-white hover:bg-[#243B53]"
             >
-              {actionLoadingId === processingItem?.id ? "Memproses..." : "Konfirmasi Selesai Dicairkan"}
+              {actionLoadingId === processingItem?.id && (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              )}
+              {actionLoadingId === processingItem?.id
+                ? t("btnProcessing")
+                : t("btnConfirmProcess")}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Detail Dialog */}
+      {/* Refund Details Dialog */}
       <Dialog
-        open={!!selectedItem}
+        open={Boolean(selectedItem)}
         onOpenChange={(open) => {
           if (!open) setSelectedItem(null);
         }}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent className="border-nk-border bg-nk-surface sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Detail Pengajuan Refund</DialogTitle>
-            <DialogDescription>
-              Informasi lengkap transaksi dan riwayat keputusan audit.
-            </DialogDescription>
+            <DialogTitle>{t("detailTitle")}</DialogTitle>
+            <DialogDescription>{t("detailDesc")}</DialogDescription>
           </DialogHeader>
 
           {selectedItem && (
-            <div className="space-y-4 py-2 text-xs">
-              <div className="grid grid-cols-2 gap-3 rounded-lg border border-nk-border bg-nk-warm/30 p-3">
-                <div>
-                  <span className="text-nk-text-muted">ID Refund:</span>
-                  <p className="font-mono text-nk-text break-all">{selectedItem.id}</p>
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3 rounded-lg border border-nk-border bg-nk-bg/60 p-3.5">
+                <div className="min-w-0">
+                  <p className="text-nk-text-muted">{t("detailRefundId")}</p>
+                  <p className="mt-0.5 truncate font-mono text-nk-text">
+                    {selectedItem.id}
+                  </p>
                 </div>
                 <div>
-                  <span className="text-nk-text-muted">Kode Booking:</span>
-                  <p className="font-mono font-semibold text-nk-text">{selectedItem.bookingId}</p>
+                  <p className="text-nk-text-muted">{t("detailBookingCode")}</p>
+                  <p className="mt-0.5 font-mono font-semibold text-nk-text">
+                    {selectedItem.bookingId}
+                  </p>
                 </div>
-                <div>
-                  <span className="text-nk-text-muted">Pengguna:</span>
-                  <p className="font-medium text-nk-text">{selectedItem.user}</p>
-                  <p className="text-[11px] text-nk-text-muted">{selectedItem.userEmail}</p>
+                <div className="min-w-0">
+                  <p className="text-nk-text-muted">{t("colUser")}</p>
+                  <p className="mt-0.5 truncate font-medium text-nk-text">
+                    {selectedItem.user}
+                  </p>
+                  <p className="truncate text-nk-text-muted">
+                    {selectedItem.userEmail}
+                  </p>
                 </div>
-                <div>
-                  <span className="text-nk-text-muted">Properti:</span>
-                  <p className="font-medium text-nk-text">{selectedItem.propertyName}</p>
+                <div className="min-w-0">
+                  <p className="text-nk-text-muted">{t("colProperty")}</p>
+                  <p className="mt-0.5 truncate font-medium text-nk-text">
+                    {selectedItem.propertyName}
+                  </p>
                 </div>
-                <div>
-                  <span className="text-nk-text-muted">Nominal Refund:</span>
-                  <p className="text-sm font-semibold text-nk-text">
+                <div className="tabular-nums">
+                  <p className="text-nk-text-muted">{t("colAmount")}</p>
+                  <p className="mt-0.5 text-sm font-semibold text-nk-text">
                     {formatIDR(selectedItem.amount)}
                   </p>
                 </div>
                 <div>
-                  <span className="text-nk-text-muted">Status:</span>
-                  <div className="mt-0.5">
-                    <StatusBadge color={STATUS_COLOR[selectedItem.uiStatus]}>
-                      {t(`st${selectedItem.uiStatus.charAt(0).toUpperCase()}${selectedItem.uiStatus.slice(1)}`)}
+                  <p className="text-nk-text-muted">{t("colStatus")}</p>
+                  <div className="mt-1">
+                    <StatusBadge
+                      color={STATUS_COLOR[selectedItem.uiStatus] ?? "gray"}
+                    >
+                      {statusLabel(selectedItem.uiStatus)}
                     </StatusBadge>
                   </div>
                 </div>
               </div>
 
               <div>
-                <span className="font-medium text-nk-text">Alasan Pengajuan Pengguna:</span>
-                <p className="mt-1 rounded border border-nk-border bg-nk-surface p-2.5 text-nk-text">
+                <p className="font-medium text-nk-text">
+                  {t("detailUserReason")}
+                </p>
+                <p className="mt-1 rounded-lg border border-nk-border bg-nk-surface p-3 text-nk-text">
                   {selectedItem.reason}
                 </p>
               </div>
 
               {selectedItem.payment && (
                 <div>
-                  <span className="font-medium text-nk-text">Informasi Pembayaran Terkait:</span>
-                  <div className="mt-1 grid grid-cols-2 gap-2 rounded border border-nk-border p-2.5 text-[11px] text-nk-text-muted">
+                  <p className="font-medium text-nk-text">
+                    {t("detailPaymentInfo")}
+                  </p>
+                  <div className="mt-1 grid grid-cols-2 gap-2 rounded-lg border border-nk-border p-3 text-nk-text-muted">
                     <div>
-                      Metode: <span className="font-medium text-nk-text">{selectedItem.payment.method}</span>
+                      {t("detailMethod")}:{" "}
+                      <span className="font-medium text-nk-text">
+                        {selectedItem.payment.method}
+                      </span>
                     </div>
                     <div>
-                      Status: <span className="font-medium text-nk-text">{selectedItem.payment.status}</span>
+                      {t("colStatus")}:{" "}
+                      <span className="font-medium text-nk-text">
+                        {selectedItem.payment.status}
+                      </span>
                     </div>
                     {selectedItem.payment.midtransOrderId && (
                       <div className="col-span-2 font-mono">
@@ -706,22 +915,31 @@ export default function AdminRefundsPage() {
               )}
 
               {selectedItem.decidedAt && (
-                <div className="rounded border border-nk-border/60 bg-nk-warm/20 p-2.5 text-[11px] text-nk-text-muted">
-                  <p className="font-medium text-nk-text">Riwayat Keputusan:</p>
-                  <p className="mt-0.5">
-                    Waktu: {formatReviewDate(selectedItem.decidedAt, locale)}
+                <div className="space-y-1 rounded-lg border border-nk-border bg-nk-bg/50 p-3 text-nk-text-muted">
+                  <p className="font-medium text-nk-text">
+                    {t("detailDecisionHistory")}
+                  </p>
+                  <p className="tabular-nums">
+                    {t("detailDecidedAt")}:{" "}
+                    {formatReviewDate(selectedItem.decidedAt, locale)}
                   </p>
                   {selectedItem.decidedBy && (
-                    <p>Oleh Admin: {selectedItem.decidedBy.name} ({selectedItem.decidedBy.email})</p>
+                    <p>
+                      {t("detailDecidedBy")}: {selectedItem.decidedBy.name} (
+                      {selectedItem.decidedBy.email})
+                    </p>
                   )}
                   {selectedItem.rejectionReason && (
-                    <p className="mt-1 text-[#9C3B32]">
-                      Alasan Penolakan: {selectedItem.rejectionReason}
+                    <p className="text-[#9C3B32]">
+                      {t("rejectedNotePrefix", {
+                        reason: selectedItem.rejectionReason,
+                      })}
                     </p>
                   )}
                   {selectedItem.processedAt && (
-                    <p className="mt-1 text-[#2F6B3C]">
-                      Pencairan Manual Selesai: {formatReviewDate(selectedItem.processedAt, locale)}
+                    <p className="text-[#2F6B3C] tabular-nums">
+                      {t("detailProcessedAt")}:{" "}
+                      {formatReviewDate(selectedItem.processedAt, locale)}
                     </p>
                   )}
                 </div>
@@ -732,11 +950,10 @@ export default function AdminRefundsPage() {
           <DialogFooter>
             <Button
               type="button"
-              variant="outline"
               size="sm"
               onClick={() => setSelectedItem(null)}
             >
-              Tutup
+              {ts("close")}
             </Button>
           </DialogFooter>
         </DialogContent>

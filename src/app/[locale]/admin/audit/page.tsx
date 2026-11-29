@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  AlertCircle,
   Calendar,
   ChevronLeft,
   ChevronRight,
@@ -11,8 +10,26 @@ import {
   Eye,
   History,
   RefreshCw,
-  Search,
 } from "lucide-react";
+import AdminPageShell from "@/components/admin/AdminPageShell";
+import {
+  AdminDirectorySkeleton,
+  AdminEmptyState,
+  AdminGuardBanners,
+  AdminKpiStrip,
+  AdminSearchInput,
+  AdminSurface,
+} from "@/components/admin/AdminPrimitives";
+import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -21,6 +38,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -29,17 +47,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import AdminPageShell, { AdminSection } from "@/components/admin/AdminPageShell";
-import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
+import { cn } from "@/lib/utils";
 
 export interface FormattedAuditLog {
   id: string;
@@ -65,7 +73,10 @@ interface PaginationMeta {
   totalPages: number;
 }
 
-const TYPE_GROUP: Record<string, "verification" | "platform" | "account" | "finance" | "moderation" | "notify"> = {
+const TYPE_GROUP: Record<
+  string,
+  "verification" | "platform" | "account" | "finance" | "moderation" | "notify"
+> = {
   "verify.approve": "verification",
   "verify.reject": "verification",
   "property.disable": "platform",
@@ -80,6 +91,9 @@ const TYPE_GROUP: Record<string, "verification" | "platform" | "account" | "fina
   "user.update": "account",
   "refund.approve": "finance",
   "refund.reject": "finance",
+  "refund.process": "finance",
+  "payout.approve": "finance",
+  "payout.reject": "finance",
   "report.resolve": "moderation",
   "report.dismiss": "moderation",
   "review.hide": "moderation",
@@ -94,19 +108,6 @@ const TYPE_GROUP: Record<string, "verification" | "platform" | "account" | "fina
   "booking.transition": "platform",
 };
 
-/**
- * Sanitasi cell CSV untuk melindungi dari CSV Formula Injection (CWE-1236).
- * Perangkat lunak spreadsheet mengeksekusi cell yang diawali =, +, -, @, \t, atau \r.
- */
-export function sanitizeCsvCell(v: unknown): string {
-  if (v === null || v === undefined) return '""';
-  let str = String(v);
-  if (/^[\t\r ]*[=+\-@]/.test(str)) {
-    str = "'" + str;
-  }
-  return `"${str.replaceAll('"', '""')}"`;
-}
-
 const GROUP_COLOR: Record<string, StatusColor> = {
   verification: "blue",
   platform: "yellow",
@@ -116,15 +117,77 @@ const GROUP_COLOR: Record<string, StatusColor> = {
   notify: "gray",
 };
 
-/** Riwayat tindakan admin - audit trail persisten seluruh operasi backend. */
+/** Sanitasi cell CSV untuk melindungi dari CSV Formula Injection (CWE-1236). */
+export function sanitizeCsvCell(v: unknown): string {
+  if (v === null || v === undefined) return '""';
+  let str = String(v);
+  if (/^[\t\r ]*[=+\-@]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replaceAll('"', '""')}"`;
+}
+
+async function fetchAuditSnapshot(paramsObj: {
+  page: number;
+  search: string;
+  group: string;
+  startDate: string;
+  endDate: string;
+}): Promise<
+  | { kind: "ok"; logs: FormattedAuditLog[]; meta: PaginationMeta }
+  | { kind: "auth" | "server" }
+> {
+  try {
+    const params = new URLSearchParams();
+    params.set("page", String(paramsObj.page));
+    params.set("limit", "20");
+    if (paramsObj.search.trim()) params.set("search", paramsObj.search.trim());
+    if (paramsObj.group !== "all") params.set("group", paramsObj.group);
+    if (paramsObj.startDate) params.set("startDate", paramsObj.startDate);
+    if (paramsObj.endDate) params.set("endDate", paramsObj.endDate);
+
+    const res = await fetch(`/api/admin/audit?${params.toString()}`, {
+      cache: "no-store",
+    });
+    if (res.status === 401 || res.status === 403) return { kind: "auth" };
+    if (!res.ok) return { kind: "server" };
+
+    const json = (await res.json()) as {
+      success?: boolean;
+      data?: FormattedAuditLog[];
+      meta?: PaginationMeta;
+    };
+    const list = Array.isArray(json.data) ? json.data : [];
+    return {
+      kind: "ok",
+      logs: list,
+      meta: json.meta ?? {
+        total: list.length,
+        page: paramsObj.page,
+        limit: 20,
+        totalPages: 1,
+      },
+    };
+  } catch {
+    return { kind: "server" };
+  }
+}
+
 export default function AdminAuditPage() {
   const t = useTranslations("admin.audit");
+  const ts = useTranslations("admin.shared");
   const locale = useLocale();
 
   const [logs, setLogs] = useState<FormattedAuditLog[]>([]);
-  const [meta, setMeta] = useState<PaginationMeta>({ total: 0, page: 1, limit: 20, totalPages: 1 });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [meta, setMeta] = useState<PaginationMeta>({
+    total: 0,
+    page: 1,
+    limit: 20,
+    totalPages: 1,
+  });
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [fetchingRows, setFetchingRows] = useState(false);
+  const [authError, setAuthError] = useState<"auth" | "server" | null>(null);
 
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -133,67 +196,67 @@ export default function AdminAuditPage() {
   const [endDate, setEndDate] = useState("");
   const [page, setPage] = useState(1);
   const [isExporting, setIsExporting] = useState(false);
-  const [selectedLog, setSelectedLog] = useState<FormattedAuditLog | null>(null);
+  const [selectedLog, setSelectedLog] = useState<FormattedAuditLog | null>(
+    null,
+  );
 
-  // Debounce search input
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(search);
       setPage(1);
-    }, 350);
+    }, 300);
     return () => clearTimeout(timer);
   }, [search]);
 
-  // Reset page when group or date filters change
-  const handleGroupChange = (v: typeof group) => {
-    setGroup(v);
-    setPage(1);
-  };
-
-  const handleStartDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setStartDate(e.target.value);
-    setPage(1);
-  };
-
-  const handleEndDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setEndDate(e.target.value);
-    setPage(1);
-  };
-
-  const fetchLogs = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams();
-      params.set("page", String(page));
-      params.set("limit", "20");
-      if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
-      if (group !== "all") params.set("group", group);
-      if (startDate) params.set("startDate", startDate);
-      if (endDate) params.set("endDate", endDate);
-
-      const res = await fetch(`/api/admin/audit?${params.toString()}`);
-      if (!res.ok) {
-        throw new Error(`Failed to load audit logs (HTTP ${res.status})`);
+  const applyOutcome = useCallback(
+    (
+      outcome:
+        | { kind: "ok"; logs: FormattedAuditLog[]; meta: PaginationMeta }
+        | { kind: "auth" | "server" },
+    ) => {
+      if (outcome.kind === "ok") {
+        setAuthError(null);
+        setLogs(outcome.logs);
+        setMeta(outcome.meta);
+      } else {
+        setAuthError(outcome.kind);
+        if (outcome.kind === "auth") setLogs([]);
       }
-      const json = await res.json();
-      if (!json.success) {
-        throw new Error(json.error?.message || "Failed to load audit logs");
-      }
-      setLogs(json.data || []);
-      setMeta(json.meta || { total: json.data?.length || 0, page, limit: 20, totalPages: 1 });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load audit logs");
-    } finally {
-      setLoading(false);
-    }
-  }, [page, debouncedSearch, group, startDate, endDate]);
+      setInitialLoading(false);
+      setFetchingRows(false);
+    },
+    [],
+  );
 
   useEffect(() => {
-    fetchLogs();
-  }, [fetchLogs]);
+    let active = true;
+    fetchAuditSnapshot({
+      page,
+      search: debouncedSearch,
+      group,
+      startDate,
+      endDate,
+    }).then((outcome) => {
+      if (active) applyOutcome(outcome);
+    });
+    return () => {
+      active = false;
+    };
+  }, [page, debouncedSearch, group, startDate, endDate, applyOutcome]);
 
-  /** Ekspor CSV dari data server */
+  const reloadLogs = useCallback(async () => {
+    setFetchingRows(true);
+    setAuthError(null);
+    const outcome = await fetchAuditSnapshot({
+      page,
+      search: debouncedSearch,
+      group,
+      startDate,
+      endDate,
+    });
+    applyOutcome(outcome);
+  }, [page, debouncedSearch, group, startDate, endDate, applyOutcome]);
+
   const exportCsv = async () => {
     setIsExporting(true);
     try {
@@ -206,10 +269,25 @@ export default function AdminAuditPage() {
       if (endDate) params.set("endDate", endDate);
 
       const res = await fetch(`/api/admin/audit?${params.toString()}`);
-      const json = await res.json();
-      const exportRows: FormattedAuditLog[] = json.success && Array.isArray(json.data) ? json.data : logs;
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: FormattedAuditLog[];
+      };
+      const exportRows =
+        json.success && Array.isArray(json.data) ? json.data : logs;
 
-      const header = ["ID", "Timestamp", "Actor", "Actor_Email", "Action", "Entity_Type", "Entity_ID", "Target", "IP_Address", "User_Agent"];
+      const header = [
+        "ID",
+        "Timestamp",
+        "Actor",
+        "Actor_Email",
+        "Action",
+        "Entity_Type",
+        "Entity_ID",
+        "Target",
+        "IP_Address",
+        "User_Agent",
+      ];
       const lines = exportRows.map((e) =>
         [
           e.id,
@@ -224,10 +302,10 @@ export default function AdminAuditPage() {
           e.userAgent || "",
         ]
           .map(sanitizeCsvCell)
-          .join(",")
+          .join(","),
       );
 
-      const blob = new Blob(["\uFEFF" + [header.join(","), ...lines].join("\n")], {
+      const blob = new Blob([`\uFEFF${[header.join(","), ...lines].join("\n")}`], {
         type: "text/csv;charset=utf-8",
       });
       const url = URL.createObjectURL(blob);
@@ -236,8 +314,6 @@ export default function AdminAuditPage() {
       a.download = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch (err) {
-      console.error("Export CSV error:", err);
     } finally {
       setIsExporting(false);
     }
@@ -278,298 +354,433 @@ export default function AdminAuditPage() {
     })),
   ];
 
+  const activeGroupLabel =
+    groupOptions.find((g) => g.value === group)?.label ?? t("filterAll");
+
+  if (initialLoading) {
+    return (
+      <AdminDirectorySkeleton
+        title={t("title")}
+        kpis={3}
+        rows={6}
+        actionButtons={2}
+      />
+    );
+  }
+
   return (
     <AdminPageShell
       title={t("title")}
       badge={
-        <span className="rounded-full bg-nk-warm px-2.5 py-0.5 text-xs font-medium text-nk-text-muted tabular-nums">
+        <StatusBadge color="gray" className="tabular-nums">
           {t("countBadge", { count: meta.total })}
-        </span>
+        </StatusBadge>
       }
       actions={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => fetchLogs()}
-            disabled={loading}
-            aria-label="Refresh data"
-            className="flex h-11 items-center gap-1.5 rounded-md border border-nk-border bg-nk-surface px-3 text-sm text-nk-text transition-colors hover:bg-nk-warm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent disabled:opacity-50 md:h-9"
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={reloadLogs}
+            disabled={fetchingRows}
           >
-            <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
-            <span className="hidden sm:inline">Refresh</span>
-          </button>
-          <button
-            type="button"
+            <RefreshCw
+              className={cn("size-3.5", fetchingRows && "animate-spin")}
+              aria-hidden="true"
+            />
+            {ts("refreshBtn")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={exportCsv}
             disabled={isExporting || logs.length === 0}
-            className="flex h-11 items-center gap-1.5 rounded-md border border-nk-border bg-nk-surface px-3 text-sm text-nk-text transition-colors hover:bg-nk-warm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent disabled:opacity-50 md:h-9"
           >
-            <Download className="size-4" aria-hidden="true" />
-            {isExporting ? "Mengunduh..." : t("export")}
-          </button>
+            <Download className="size-3.5" aria-hidden="true" />
+            {isExporting ? t("exporting") : t("export")}
+          </Button>
         </div>
       }
     >
-      <AdminSection
-        title={t("listTitle")}
-        right={
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Search */}
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted" aria-hidden="true" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("searchPlaceholder")}
-                className="h-11 border-nk-border bg-nk-surface pl-9 md:h-9 md:w-56"
-              />
-            </div>
+      <AdminGuardBanners authError={authError} onRetry={reloadLogs} />
 
-            {/* Filter Group */}
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statTotal"),
+            value: meta.total,
+            note: t("statTotalNote"),
+          },
+          {
+            label: t("statPage"),
+            value: meta.page,
+            note: t("statPageNote", {
+              page: meta.page,
+              pages: meta.totalPages,
+            }),
+          },
+          {
+            label: t("statScope"),
+            value: activeGroupLabel,
+            note:
+              startDate || endDate
+                ? `${startDate || "…"} → ${endDate || "…"}`
+                : t("filterAll"),
+          },
+        ]}
+      />
+
+      <AdminSurface
+        title={t("listTitle")}
+        subtitle={t("listSubtitle")}
+        toolbar={
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <AdminSearchInput
+              value={search}
+              onChange={(val) => {
+                setSearch(val);
+              }}
+              placeholder={t("searchPlaceholder")}
+            />
+
             <Select
               value={group}
-              onValueChange={(v) => handleGroupChange(v as typeof group)}
+              onValueChange={(v) => {
+                setFetchingRows(true);
+                setGroup(v as typeof group);
+                setPage(1);
+              }}
               items={groupOptions}
             >
               <SelectTrigger
-                className="flex h-11 w-40 cursor-pointer items-center justify-between rounded-lg border border-nk-border bg-nk-surface px-3 py-1.5 text-sm font-medium text-nk-text shadow-xs transition-colors hover:border-nk-accent/40 hover:bg-nk-warm/60 focus-visible:border-nk-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-nk-accent md:h-9"
+                className="h-9 w-full border-nk-border bg-nk-surface sm:w-44"
                 aria-label={t("filterLabel")}
               >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent
-                alignItemWithTrigger={false}
-                side="bottom"
-                sideOffset={6}
-                className="w-(--anchor-width) min-w-40 border border-nk-border bg-nk-surface shadow-lg"
-              >
+              <SelectContent>
                 {groupOptions.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value} className="cursor-pointer py-2">
+                  <SelectItem key={opt.value} value={opt.value}>
                     {opt.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
 
-            {/* Date Range: Dari & Sampai */}
             <div className="flex items-center gap-1.5 text-xs text-nk-text-muted">
-              <Calendar className="size-4 text-nk-text-muted" aria-hidden="true" />
+              <Calendar
+                className="size-3.5 shrink-0 text-nk-text-muted"
+                aria-hidden="true"
+              />
               <Input
                 type="date"
                 value={startDate}
-                onChange={handleStartDateChange}
-                aria-label="Filter tanggal mulai"
-                className="h-9 w-32 border-nk-border bg-nk-surface px-2 text-xs"
+                onChange={(e) => {
+                  setFetchingRows(true);
+                  setStartDate(e.target.value);
+                  setPage(1);
+                }}
+                aria-label={t("dateFromAria")}
+                className="h-9 w-36 px-2.5 text-xs"
               />
-              <span>-</span>
+              <span>–</span>
               <Input
                 type="date"
                 value={endDate}
-                onChange={handleEndDateChange}
-                aria-label="Filter tanggal akhir"
-                className="h-9 w-32 border-nk-border bg-nk-surface px-2 text-xs"
+                onChange={(e) => {
+                  setFetchingRows(true);
+                  setEndDate(e.target.value);
+                  setPage(1);
+                }}
+                aria-label={t("dateToAria")}
+                className="h-9 w-36 px-2.5 text-xs"
               />
             </div>
           </div>
         }
-        bodyClass="overflow-hidden"
       >
-        {error && (
-          <div className="p-4">
-            <Alert variant="destructive">
-              <AlertCircle className="size-4" />
-              <AlertTitle>Terjadi Kesalahan</AlertTitle>
-              <AlertDescription className="flex items-center justify-between">
-                <span>{error}</span>
-                <button
-                  type="button"
-                  onClick={() => fetchLogs()}
-                  className="ml-4 font-semibold underline hover:no-underline"
-                >
-                  Coba Lagi
-                </button>
-              </AlertDescription>
-            </Alert>
+        {fetchingRows ? (
+          <div className="divide-y divide-nk-border">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                className="flex items-center justify-between gap-4 px-5 py-4"
+              >
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-4 w-36" />
+                <Skeleton className="h-6 w-24 rounded-full" />
+                <Skeleton className="hidden h-4 w-44 sm:block" />
+                <Skeleton className="h-8 w-16" />
+              </div>
+            ))}
           </div>
+        ) : logs.length === 0 ? (
+          <AdminEmptyState
+            icon={History}
+            title={t("empty")}
+            subtitle={ts("emptySubtitle")}
+            onReset={
+              search || group !== "all" || startDate || endDate
+                ? () => {
+                    setFetchingRows(true);
+                    setSearch("");
+                    setDebouncedSearch("");
+                    setGroup("all");
+                    setStartDate("");
+                    setEndDate("");
+                    setPage(1);
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <>
+            {/* Mobile cards (<lg) */}
+            <div className="divide-y divide-nk-border lg:hidden">
+              {logs.map((e) => {
+                const grp =
+                  TYPE_GROUP[e.type] || TYPE_GROUP[e.action] || "account";
+                const color = GROUP_COLOR[grp] || "gray";
+                return (
+                  <article key={e.id} className="space-y-2.5 px-4 py-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <StatusBadge color={color}>
+                        {formatActionName(e.action)}
+                      </StatusBadge>
+                      <span className="text-xs text-nk-text-muted tabular-nums">
+                        {fmt(e.at)}
+                      </span>
+                    </div>
+                    <p className="truncate text-sm font-semibold text-nk-text">
+                      {e.target}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate text-nk-text-muted">
+                        {e.actor}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSelectedLog(e)}
+                      >
+                        <Eye className="size-3.5" aria-hidden="true" />
+                        {t("viewDetail")}
+                      </Button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Desktop table (lg+) */}
+            <div className="hidden min-w-0 lg:block">
+              <Table className="w-full table-fixed text-sm">
+                <TableHeader>
+                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                    <TableHead className="w-[18%] px-5 py-3 font-medium">
+                      {t("colTime")}
+                    </TableHead>
+                    <TableHead className="w-[22%] px-3 py-3 font-medium">
+                      {t("colActor")}
+                    </TableHead>
+                    <TableHead className="w-[18%] px-3 py-3 font-medium">
+                      {t("colAction")}
+                    </TableHead>
+                    <TableHead className="w-[30%] px-3 py-3 font-medium">
+                      {t("colTarget")}
+                    </TableHead>
+                    <TableHead className="w-[12%] px-4 py-3 text-right font-medium">
+                      {t("colDetail")}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {logs.map((e) => {
+                    const grp =
+                      TYPE_GROUP[e.type] || TYPE_GROUP[e.action] || "account";
+                    const color = GROUP_COLOR[grp] || "gray";
+                    return (
+                      <TableRow
+                        key={e.id}
+                        className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                      >
+                        <TableCell className="px-5 py-3.5 text-xs whitespace-nowrap text-nk-text-muted tabular-nums">
+                          {fmt(e.at)}
+                        </TableCell>
+                        <TableCell className="px-3 py-3.5">
+                          <p className="truncate font-medium text-nk-text">
+                            {e.actor}
+                          </p>
+                          {e.actorEmail && (
+                            <p className="truncate text-xs text-nk-text-muted">
+                              {e.actorEmail}
+                            </p>
+                          )}
+                        </TableCell>
+                        <TableCell className="px-3 py-3.5">
+                          <StatusBadge color={color}>
+                            {formatActionName(e.action)}
+                          </StatusBadge>
+                        </TableCell>
+                        <TableCell className="truncate px-3 py-3.5 text-nk-text">
+                          {e.target}
+                        </TableCell>
+                        <TableCell className="px-4 py-3.5 text-right">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setSelectedLog(e)}
+                          >
+                            <Eye className="size-3.5" aria-hidden="true" />
+                            {t("viewDetail")}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </>
         )}
 
-        <div className="overflow-x-auto">
-          <Table className="w-full text-sm">
-            <TableHeader>
-              <TableRow className="border-b border-nk-border text-left text-xs text-nk-text-muted">
-                <TableHead className="px-4 py-3 font-medium">{t("colTime")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colActor")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colAction")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colTarget")}</TableHead>
-                <TableHead className="px-4 py-3 text-right font-medium">Detail</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {loading ? (
-                Array.from({ length: 6 }).map((_, i) => (
-                  <TableRow key={`skeleton-${i}`} className="border-b border-nk-border">
-                    <TableCell className="px-4 py-3"><Skeleton className="h-4 w-28" /></TableCell>
-                    <TableCell className="px-4 py-3"><Skeleton className="h-4 w-32" /></TableCell>
-                    <TableCell className="px-4 py-3"><Skeleton className="h-6 w-24 rounded-full" /></TableCell>
-                    <TableCell className="px-4 py-3"><Skeleton className="h-4 w-44" /></TableCell>
-                    <TableCell className="px-4 py-3 text-right"><Skeleton className="ml-auto h-8 w-16" /></TableCell>
-                  </TableRow>
-                ))
-              ) : logs.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={5} className="py-12 text-center text-sm text-nk-text-muted">
-                    <History className="mx-auto mb-2 size-8 text-nk-text-muted/60" aria-hidden="true" />
-                    <p>{t("empty")}</p>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                logs.map((e) => {
-                  const grp = TYPE_GROUP[e.type] || TYPE_GROUP[e.action] || "account";
-                  const color = GROUP_COLOR[grp] || "gray";
-                  return (
-                    <TableRow
-                      key={e.id}
-                      onClick={() => setSelectedLog(e)}
-                      className="cursor-pointer border-b border-nk-border transition-colors hover:bg-nk-warm/40 last:border-b-0"
-                    >
-                      <TableCell className="px-4 py-3 whitespace-nowrap text-nk-text-muted tabular-nums">
-                        {fmt(e.at)}
-                      </TableCell>
-                      <TableCell className="px-4 py-3 font-medium text-nk-text">
-                        <div>
-                          <span>{e.actor}</span>
-                          {e.actorEmail && (
-                            <span className="block text-xs text-nk-text-muted">{e.actorEmail}</span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-4 py-3">
-                        <StatusBadge color={color}>{formatActionName(e.action)}</StatusBadge>
-                      </TableCell>
-                      <TableCell className="px-4 py-3 text-nk-text max-w-xs truncate">
-                        {e.target}
-                      </TableCell>
-                      <TableCell className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            setSelectedLog(e);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-nk-accent hover:bg-nk-accent/10 transition-colors"
-                        >
-                          <Eye className="size-3.5" aria-hidden="true" />
-                          <span>Lihat</span>
-                        </button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })
-              )}
-            </TableBody>
-          </Table>
-        </div>
-
-        {/* Server-side Pagination footer */}
-        {!loading && meta.totalPages > 1 && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-nk-border px-4 py-3 text-sm text-nk-text-muted">
-            <span className="text-xs">
-              Halaman <span className="font-semibold text-nk-text">{meta.page}</span> dari{" "}
-              <span className="font-semibold text-nk-text">{meta.totalPages}</span> ({meta.total} total entri)
+        {meta.totalPages > 1 && (
+          <div className="flex flex-col items-center justify-between gap-3 border-t border-nk-border px-5 py-3 text-xs text-nk-text-muted sm:flex-row">
+            <span className="tabular-nums">
+              {t("pageSummary", {
+                page: meta.page,
+                pages: meta.totalPages,
+                total: meta.total,
+              })}
             </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={meta.page <= 1}
-                className="flex items-center gap-1 rounded-md border border-nk-border bg-nk-surface px-2.5 py-1.5 text-xs font-medium text-nk-text transition-colors hover:bg-nk-warm disabled:cursor-not-allowed disabled:opacity-40"
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setFetchingRows(true);
+                  setPage((p) => Math.max(1, p - 1));
+                }}
+                disabled={meta.page <= 1 || fetchingRows}
               >
                 <ChevronLeft className="size-3.5" aria-hidden="true" />
-                <span>Sebelumnya</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPage((p) => Math.min(meta.totalPages, p + 1))}
-                disabled={meta.page >= meta.totalPages}
-                className="flex items-center gap-1 rounded-md border border-nk-border bg-nk-surface px-2.5 py-1.5 text-xs font-medium text-nk-text transition-colors hover:bg-nk-warm disabled:cursor-not-allowed disabled:opacity-40"
+                {t("prevPage")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setFetchingRows(true);
+                  setPage((p) => Math.min(meta.totalPages, p + 1));
+                }}
+                disabled={meta.page >= meta.totalPages || fetchingRows}
               >
-                <span>Selanjutnya</span>
+                {t("nextPage")}
                 <ChevronRight className="size-3.5" aria-hidden="true" />
-              </button>
+              </Button>
             </div>
           </div>
         )}
-      </AdminSection>
+      </AdminSurface>
 
-      {/* Detail Dialog Modal */}
-      <Dialog open={!!selectedLog} onOpenChange={(open) => !open && setSelectedLog(null)}>
-        <DialogContent className="max-w-xl">
+      {/* Audit Detail Dialog */}
+      <Dialog
+        open={Boolean(selectedLog)}
+        onOpenChange={(open) => !open && setSelectedLog(null)}
+      >
+        <DialogContent className="border-nk-border bg-nk-surface sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>Detail Audit Log</DialogTitle>
-            <DialogDescription>
-              Catatan riwayat transaksi dan operasi server terverifikasi.
-            </DialogDescription>
+            <DialogTitle>{t("detailTitle")}</DialogTitle>
+            <DialogDescription>{t("detailDesc")}</DialogDescription>
           </DialogHeader>
 
           {selectedLog && (
-            <div className="space-y-4 text-sm">
-              <div className="grid grid-cols-2 gap-3 rounded-lg border border-nk-border bg-nk-warm/30 p-3">
-                <div>
-                  <span className="block text-xs font-medium text-nk-text-muted">ID Log</span>
-                  <span className="font-mono text-xs">{selectedLog.id}</span>
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3 rounded-lg border border-nk-border bg-nk-bg/60 p-3.5">
+                <div className="min-w-0">
+                  <p className="text-nk-text-muted">{t("detailId")}</p>
+                  <p className="mt-0.5 truncate font-mono text-nk-text">
+                    {selectedLog.id}
+                  </p>
                 </div>
-                <div>
-                  <span className="block text-xs font-medium text-nk-text-muted">Waktu</span>
-                  <span className="tabular-nums">{fmt(selectedLog.at)}</span>
+                <div className="tabular-nums">
+                  <p className="text-nk-text-muted">{t("detailTime")}</p>
+                  <p className="mt-0.5 font-medium text-nk-text">
+                    {fmt(selectedLog.at)}
+                  </p>
                 </div>
-                <div>
-                  <span className="block text-xs font-medium text-nk-text-muted">Pelaku (Actor)</span>
-                  <span className="font-medium text-nk-text">{selectedLog.actor}</span>
+                <div className="min-w-0">
+                  <p className="text-nk-text-muted">{t("detailActor")}</p>
+                  <p className="mt-0.5 truncate font-medium text-nk-text">
+                    {selectedLog.actor}
+                  </p>
                   {selectedLog.actorEmail && (
-                    <span className="block text-xs text-nk-text-muted">{selectedLog.actorEmail}</span>
+                    <p className="truncate text-nk-text-muted">
+                      {selectedLog.actorEmail}
+                    </p>
                   )}
                 </div>
                 <div>
-                  <span className="block text-xs font-medium text-nk-text-muted">Tindakan</span>
-                  <span className="font-mono text-xs text-nk-accent font-semibold">{selectedLog.action}</span>
+                  <p className="text-nk-text-muted">{t("detailAction")}</p>
+                  <p className="mt-0.5 font-mono font-semibold text-nk-accent">
+                    {selectedLog.action}
+                  </p>
                 </div>
               </div>
 
               <div className="space-y-2">
                 <div>
-                  <span className="block text-xs font-medium text-nk-text-muted">Target Objek</span>
-                  <span className="font-medium text-nk-text">{selectedLog.target}</span>
+                  <p className="text-nk-text-muted">{t("detailTarget")}</p>
+                  <p className="mt-0.5 text-sm font-medium text-nk-text">
+                    {selectedLog.target}
+                  </p>
                 </div>
                 {selectedLog.description && (
                   <div>
-                    <span className="block text-xs font-medium text-nk-text-muted">Deskripsi</span>
-                    <p className="text-nk-text">{selectedLog.description}</p>
+                    <p className="text-nk-text-muted">
+                      {t("detailDescription")}
+                    </p>
+                    <p className="mt-0.5 text-nk-text">
+                      {selectedLog.description}
+                    </p>
                   </div>
                 )}
-                <div className="grid grid-cols-2 gap-2 pt-1 text-xs text-nk-text-muted">
+                <div className="grid grid-cols-1 gap-2 pt-1 text-nk-text-muted sm:grid-cols-2">
                   <div>
-                    <span className="font-medium">IP Address:</span>{" "}
-                    <span className="font-mono">{selectedLog.ipAddress || "-"}</span>
+                    <span className="font-medium">{t("detailIp")}:</span>{" "}
+                    <span className="font-mono">
+                      {selectedLog.ipAddress || "—"}
+                    </span>
                   </div>
                   <div className="truncate">
-                    <span className="font-medium">User Agent:</span>{" "}
+                    <span className="font-medium">{t("detailUa")}:</span>{" "}
                     <span className="font-mono" title={selectedLog.userAgent || ""}>
-                      {selectedLog.userAgent ? selectedLog.userAgent.slice(0, 45) + "..." : "-"}
+                      {selectedLog.userAgent || "—"}
                     </span>
                   </div>
                 </div>
               </div>
 
-              {selectedLog.metadata && Object.keys(selectedLog.metadata).length > 0 && (
-                <div>
-                  <span className="block text-xs font-medium text-nk-text-muted mb-1">Metadata Tambahan</span>
-                  <pre className="max-h-48 overflow-auto rounded-md border border-nk-border bg-nk-warm/50 p-3 font-mono text-xs text-nk-text">
-                    {JSON.stringify(selectedLog.metadata, null, 2)}
-                  </pre>
-                </div>
-              )}
+              {selectedLog.metadata &&
+                Object.keys(selectedLog.metadata).length > 0 && (
+                  <div>
+                    <p className="mb-1.5 font-medium text-nk-text-muted">
+                      {t("detailMeta")}
+                    </p>
+                    <pre className="max-h-48 overflow-auto rounded-lg border border-nk-border bg-nk-warm/40 p-3 font-mono text-xs text-nk-text">
+                      {JSON.stringify(selectedLog.metadata, null, 2)}
+                    </pre>
+                  </div>
+                )}
             </div>
           )}
+
+          <DialogFooter>
+            <Button size="sm" onClick={() => setSelectedLog(null)}>
+              {ts("close")}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </AdminPageShell>

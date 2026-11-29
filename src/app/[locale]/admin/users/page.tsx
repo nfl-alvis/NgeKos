@@ -1,16 +1,25 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { Ban, CheckCircle2, Ellipsis, Search, ShieldCheck, Users } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Ban, RefreshCw, ShieldCheck, Users } from "lucide-react";
+import AdminPageShell, {
+  RowActions,
+  useAdminToast,
+} from "@/components/admin/AdminPageShell";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
+  AdminDirectorySkeleton,
+  AdminEmptyState,
+  AdminFilterTabs,
+  AdminGuardBanners,
+  AdminKpiStrip,
+  AdminSearchInput,
+  AdminSurface,
+} from "@/components/admin/AdminPrimitives";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import {
   Table,
   TableBody,
@@ -19,183 +28,433 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import AdminPageShell, { AdminSection, AdminStat, useAdminToast } from "@/components/admin/AdminPageShell";
-import { StatusBadge } from "@/components/StatusBadge";
-import { useSession } from "@/components/SessionProvider";
 import { formatReviewDate } from "@/lib/adminReviewStore";
-import { recordOp, seekerStatus, useAdminOps } from "@/lib/adminOpsStore";
+import { cn } from "@/lib/utils";
 
-/** Kelola akun pencari kos: blokir / pulihkan. */
+type SeekerStatus = "ACTIVE" | "BLOCKED";
+type FilterStatus = "all" | SeekerStatus;
+
+interface ApiUserRow {
+  id: string;
+  email: string;
+  fullName: string | null;
+  phone: string | null;
+  role: string;
+  status: string;
+  createdAt: string;
+  lastSeenAt: string | null;
+  _count?: { bookings?: number };
+}
+
+interface SeekerRow {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  bookingCount: number;
+  joinedAt: string;
+  lastSeenAt: string;
+  status: SeekerStatus;
+}
+
+async function fetchUsersSnapshot(): Promise<
+  { kind: "ok"; items: SeekerRow[] } | { kind: "auth" | "server" }
+> {
+  try {
+    const res = await fetch("/api/admin/users", { cache: "no-store" });
+    if (res.status === 401 || res.status === 403) return { kind: "auth" };
+    if (!res.ok) return { kind: "server" };
+
+    const json = (await res.json()) as { data?: ApiUserRow[] };
+    const raw = Array.isArray(json.data) ? json.data : [];
+    const mapped: SeekerRow[] = raw
+      .filter((u) => u.role === "SEEKER" || !u.role)
+      .map((u) => ({
+        id: u.id,
+        name: u.fullName || u.email.split("@")[0],
+        email: u.email,
+        phone: u.phone || "—",
+        bookingCount: u._count?.bookings ?? 0,
+        joinedAt: typeof u.createdAt === "string" ? u.createdAt.slice(0, 10) : "",
+        lastSeenAt:
+          typeof u.lastSeenAt === "string" ? u.lastSeenAt.slice(0, 10) : "",
+        status: u.status === "ACTIVE" ? "ACTIVE" : "BLOCKED",
+      }));
+
+    return { kind: "ok", items: mapped };
+  } catch {
+    return { kind: "server" };
+  }
+}
+
 export default function AdminUsersPage() {
   const t = useTranslations("admin.users");
+  const ts = useTranslations("admin.shared");
   const locale = useLocale();
   const { show } = useAdminToast();
-  const { user } = useSession();
-  const ops = useAdminOps();
-  const [search, setSearch] = useState("");
-  const [usersList, setUsersList] = useState<any[]>([]);
+
+  const [usersList, setUsersList] = useState<SeekerRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [authError, setAuthError] = useState<"auth" | "server" | null>(null);
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<FilterStatus>("all");
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const applyOutcome = useCallback(
+    (
+      outcome: { kind: "ok"; items: SeekerRow[] } | { kind: "auth" | "server" },
+    ) => {
+      if (outcome.kind === "ok") {
+        setAuthError(null);
+        setUsersList(outcome.items);
+      } else {
+        setAuthError(outcome.kind);
+        if (outcome.kind === "auth") setUsersList([]);
+      }
+      setIsLoading(false);
+    },
+    [],
+  );
+
+  const reloadUsers = useCallback(async () => {
+    setIsLoading(true);
+    setAuthError(null);
+    const outcome = await fetchUsersSnapshot();
+    applyOutcome(outcome);
+  }, [applyOutcome]);
 
   useEffect(() => {
-    fetch("/api/admin/users")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (json?.data && Array.isArray(json.data)) {
-          const seekers = json.data.filter((u: any) => u.role === "SEEKER" || !u.role);
-          const mapped = seekers.map((u: any) => ({
-            id: u.id,
-            name: u.fullName || u.email.split("@")[0],
-            email: u.email,
-            phone: u.phone || "-",
-            city: "Pencari Kos",
-            status: u.status === "ACTIVE" ? "aktif" : "diblokir",
-            bookingCount: u._count?.bookings ?? 0,
-            joinedAt:
-              typeof u.createdAt === "string"
-                ? u.createdAt.slice(0, 10)
-                : "",
-          }));
-          setUsersList(mapped);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setIsLoading(false));
-  }, []);
+    let active = true;
+    fetchUsersSnapshot().then((outcome) => {
+      if (active) applyOutcome(outcome);
+    });
+    return () => {
+      active = false;
+    };
+  }, [applyOutcome]);
+
+  const counts = useMemo(() => {
+    const activeCount = usersList.filter((u) => u.status === "ACTIVE").length;
+    const blockedCount = usersList.filter((u) => u.status === "BLOCKED").length;
+    return {
+      total: usersList.length,
+      active: activeCount,
+      blocked: blockedCount,
+    };
+  }, [usersList]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return usersList
-      .map((u) => ({ u, st: seekerStatus(ops, u.id, u.status) }))
-      .filter((r) =>
-        q
-          ? `${r.u.name} ${r.u.email} ${r.u.city}`.toLowerCase().includes(q)
-          : true
-      );
-  }, [ops, search, usersList]);
+      .filter((u) => (filter === "all" ? true : u.status === filter))
+      .filter((u) => {
+        if (!q) return true;
+        return [u.name, u.email, u.phone]
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+      });
+  }, [usersList, filter, search]);
 
-  const blocked = rows.filter((r) => r.st === "diblokir").length;
+  const handleToggle = async (target: SeekerRow, next: "ban" | "unban") => {
+    const prevStatus = target.status;
+    const nextUi: SeekerStatus = next === "ban" ? "BLOCKED" : "ACTIVE";
+    const apiStatus = next === "ban" ? "SUSPENDED" : "ACTIVE";
 
-  const toggle = async (id: string, name: string, next: "ban" | "unban") => {
-    recordOp(id, next, user?.email, name);
+    setBusyId(target.id);
     setUsersList((prev) =>
-      prev.map((u) =>
-        u.id === id ? { ...u, status: next === "ban" ? "diblokir" : "aktif" } : u
-      )
-    );
-    show(
-      next === "ban"
-        ? t("toastBlocked", { name })
-        : t("toastUnblocked", { name })
+      prev.map((u) => (u.id === target.id ? { ...u, status: nextUi } : u)),
     );
 
     try {
-      await fetch(`/api/admin/users/${id}`, {
+      const res = await fetch(`/api/admin/users/${target.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status: next === "ban" ? "SUSPENDED" : "ACTIVE",
-        }),
+        body: JSON.stringify({ status: apiStatus }),
       });
-    } catch {}
+      if (!res.ok) throw new Error("PATCH failed");
+
+      show(
+        next === "ban"
+          ? t("toastBlocked", { name: target.name })
+          : t("toastUnblocked", { name: target.name }),
+      );
+    } catch {
+      setUsersList((prev) =>
+        prev.map((u) => (u.id === target.id ? { ...u, status: prevStatus } : u)),
+      );
+      show(ts("updateError"), "error");
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  return (
-    <AdminPageShell title={t("title")}>
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <AdminStat label={t("statTotal")} value={String(usersList.length)} icon={Users} tint={{ card: "bg-nk-section", icon: "bg-nk-warm text-nk-text-muted" }} note={t("statTotalNote")} />
-        <AdminStat label={t("statActive")} value={String(Math.max(0, usersList.length - blocked))} icon={CheckCircle2} tint={{ card: "bg-[#E9F4EC]", icon: "bg-[#CFE8D6] text-[#2F6B3C]" }} />
-        <AdminStat label={t("statBlocked")} value={String(blocked)} icon={Ban} tint={{ card: "bg-[#FAEAE8]", icon: "bg-[#F3D7D3] text-[#9C3B32]" }} />
-      </div>
+  if (isLoading) {
+    return (
+      <AdminDirectorySkeleton
+        title={t("title")}
+        kpis={3}
+        rows={5}
+        actionButtons={1}
+      />
+    );
+  }
 
-      <AdminSection
+  const renderMenu = (u: SeekerRow) =>
+    u.status === "ACTIVE" ? (
+      <DropdownMenuItem
+        disabled={busyId === u.id}
+        variant="destructive"
+        className="flex items-center gap-2"
+        onSelect={() => handleToggle(u, "ban")}
+      >
+        <Ban className="size-4" aria-hidden="true" />
+        {t("actBlock")}
+      </DropdownMenuItem>
+    ) : (
+      <DropdownMenuItem
+        disabled={busyId === u.id}
+        className="flex items-center gap-2"
+        onSelect={() => handleToggle(u, "unban")}
+      >
+        <ShieldCheck className="size-4" aria-hidden="true" />
+        {t("actUnblock")}
+      </DropdownMenuItem>
+    );
+
+  return (
+    <AdminPageShell
+      title={t("title")}
+      badge={
+        <StatusBadge color="gray" className="tabular-nums">
+          {t("badgeCount", { count: counts.total })}
+        </StatusBadge>
+      }
+      actions={
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={reloadUsers}
+          disabled={isLoading}
+        >
+          <RefreshCw
+            className={cn("size-3.5", isLoading && "animate-spin")}
+            aria-hidden="true"
+          />
+          {ts("refreshBtn")}
+        </Button>
+      }
+    >
+      <AdminGuardBanners authError={authError} onRetry={reloadUsers} />
+
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statTotal"),
+            value: counts.total,
+            note: t("statTotalNote"),
+          },
+          {
+            label: t("statActive"),
+            value: counts.active,
+            note: t("statActiveNote"),
+            dot: counts.active > 0 ? "green" : undefined,
+          },
+          {
+            label: t("statBlocked"),
+            value: counts.blocked,
+            note: t("statBlockedNote"),
+            dot: counts.blocked > 0 ? "red" : undefined,
+          },
+        ]}
+      />
+
+      <AdminSurface
         title={t("listTitle")}
-        right={
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted" aria-hidden="true" />
-            <Input
+        subtitle={t("listSubtitle")}
+        toolbar={
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <AdminSearchInput
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={setSearch}
               placeholder={t("searchPlaceholder")}
-              className="h-11 pl-9 md:h-9 md:w-64"
+            />
+            <AdminFilterTabs
+              ariaLabel={t("filterLabel")}
+              value={filter}
+              onChange={setFilter}
+              tabs={[
+                { id: "all", label: t("filterAll"), count: counts.total },
+                { id: "ACTIVE", label: t("filterActive"), count: counts.active },
+                {
+                  id: "BLOCKED",
+                  label: t("filterBlocked"),
+                  count: counts.blocked,
+                },
+              ]}
             />
           </div>
         }
-        bodyClass="overflow-hidden"
       >
-        <div className="overflow-x-auto">
-          <Table className="w-full text-sm">
-            <TableHeader>
-              <TableRow className="border-b border-nk-border text-left text-xs text-nk-text-muted">
-                <TableHead className="px-4 py-3 font-medium">{t("colUser")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colCity")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colBookings")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colJoined")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colStatus")}</TableHead>
-                <TableHead className="w-10 px-2 py-3"><span className="sr-only">{t("colAction")}</span></TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} className="py-8 text-center text-sm text-nk-text-muted">
-                    {t("noUsers") || "Belum ada akun pengguna terdaftar."}
-                  </TableCell>
-                </TableRow>
-              ) : (
-                rows.map(({ u, st }) => (
-                  <TableRow key={u.id} className="border-b border-nk-border last:border-b-0">
-                    <TableCell className="px-4 py-3">
-                      <div className="flex items-center gap-3">
-                        <Avatar className="size-8">
-                          <AvatarFallback className="bg-nk-warm text-xs font-semibold text-nk-text-muted">
-                            {u.name.charAt(0).toUpperCase()}
-                          </AvatarFallback>
-                        </Avatar>
+        {rows.length === 0 ? (
+          <AdminEmptyState
+            icon={Users}
+            title={usersList.length === 0 ? t("noUsers") : t("empty")}
+            subtitle={usersList.length > 0 ? ts("emptySubtitle") : undefined}
+            onReset={
+              search || filter !== "all"
+                ? () => {
+                    setSearch("");
+                    setFilter("all");
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <>
+            {/* Mobile cards (<lg) */}
+            <div className="divide-y divide-nk-border lg:hidden">
+              {rows.map((u) => (
+                <article key={u.id} className="space-y-3 px-4 py-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Avatar className="size-9 shrink-0">
+                        <AvatarFallback className="bg-nk-warm text-xs font-semibold text-nk-text">
+                          {u.name.charAt(0).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
                       <div className="min-w-0">
-                        <p className="truncate font-medium text-nk-text">{u.name}</p>
-                        <p className="truncate text-xs text-nk-text-muted">{u.email}</p>
+                        <p className="truncate text-sm font-semibold text-nk-text">
+                          {u.name}
+                        </p>
+                        <p className="truncate text-xs text-nk-text-muted">
+                          {u.email}
+                        </p>
                       </div>
                     </div>
-                  </TableCell>
-                  <TableCell className="px-4 py-3 text-nk-text-muted">{u.city}</TableCell>
-                  <TableCell className="px-4 py-3 tabular-nums text-nk-text">{u.bookingCount}</TableCell>
-                  <TableCell className="px-4 py-3 text-nk-text-muted">{formatReviewDate(u.joinedAt, locale)}</TableCell>
-                  <TableCell className="px-4 py-3">
-                    <StatusBadge color={st === "aktif" ? "green" : "red"}>
-                      {st === "aktif" ? t("stActive") : t("stBlocked")}
-                    </StatusBadge>
-                  </TableCell>
-                  <TableCell className="px-2 py-3 text-right">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        aria-label={t("colAction")}
-                        className="flex size-8 items-center justify-center rounded-md text-nk-text-muted transition-colors hover:bg-nk-accent-subtle hover:text-nk-text focus-visible:outline-2 focus-visible:outline-nk-accent"
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <StatusBadge
+                        color={u.status === "ACTIVE" ? "green" : "red"}
                       >
-                        <Ellipsis className="size-4" aria-hidden="true" />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {st === "aktif" ? (
-                          <DropdownMenuItem className="flex items-center gap-2 text-[#9C3B32] focus:bg-[#FAEAE8] focus:text-[#9C3B32]" onSelect={() => toggle(u.id, u.name, "ban")}>
-                            <Ban className="size-4" aria-hidden="true" />
-                            {t("actBlock")}
-                          </DropdownMenuItem>
-                        ) : (
-                          <DropdownMenuItem className="flex items-center gap-2" onSelect={() => toggle(u.id, u.name, "unban")}>
-                            <ShieldCheck className="size-4" aria-hidden="true" />
-                            {t("actUnblock")}
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-            </TableBody>
-          </Table>
-          {rows.length === 0 && <p className="p-5 text-sm text-nk-text-muted">{t("empty")}</p>}
-        </div>
-      </AdminSection>
+                        {u.status === "ACTIVE" ? t("stActive") : t("stBlocked")}
+                      </StatusBadge>
+                      <RowActions ariaLabel={`${t("colAction")}: ${u.name}`}>
+                        {renderMenu(u)}
+                      </RowActions>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="text-nk-text-muted">{t("colContact")}</p>
+                      <p className="truncate font-medium text-nk-text tabular-nums">
+                        {u.phone}
+                      </p>
+                    </div>
+                    <div className="min-w-0 text-right tabular-nums">
+                      <p className="text-nk-text-muted">{t("colBookings")}</p>
+                      <p className="font-medium text-nk-text">
+                        {t("bookingsCount", { count: u.bookingCount })}
+                      </p>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            {/* Desktop table (lg+) */}
+            <div className="hidden min-w-0 lg:block">
+              <Table className="w-full table-fixed text-sm">
+                <TableHeader>
+                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                    <TableHead className="w-[28%] px-5 py-3 font-medium">
+                      {t("colUser")}
+                    </TableHead>
+                    <TableHead className="w-[15%] px-3 py-3 font-medium">
+                      {t("colContact")}
+                    </TableHead>
+                    <TableHead className="w-[12%] px-3 py-3 font-medium">
+                      {t("colBookings")}
+                    </TableHead>
+                    <TableHead className="w-[13%] px-3 py-3 font-medium">
+                      {t("colLastSeen")}
+                    </TableHead>
+                    <TableHead className="w-[13%] px-3 py-3 font-medium">
+                      {t("colJoined")}
+                    </TableHead>
+                    <TableHead className="w-[11%] px-3 py-3 font-medium">
+                      {t("colStatus")}
+                    </TableHead>
+                    <TableHead className="w-[8%] px-4 py-3 text-right font-medium">
+                      <span className="sr-only">{t("colAction")}</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((u) => (
+                    <TableRow
+                      key={u.id}
+                      className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                    >
+                      <TableCell className="px-5 py-3.5">
+                        <div className="flex items-center gap-3">
+                          <Avatar className="size-8 shrink-0">
+                            <AvatarFallback className="bg-nk-warm text-xs font-semibold text-nk-text">
+                              {u.name.charAt(0).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium text-nk-text">
+                              {u.name}
+                            </p>
+                            <p className="truncate text-xs text-nk-text-muted">
+                              {u.email}
+                            </p>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="truncate px-3 py-3.5 text-xs text-nk-text-muted tabular-nums">
+                        {u.phone}
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5 text-xs font-medium text-nk-text tabular-nums">
+                        {t("bookingsCount", { count: u.bookingCount })}
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5 text-xs text-nk-text-muted tabular-nums">
+                        {u.lastSeenAt
+                          ? formatReviewDate(u.lastSeenAt, locale)
+                          : "—"}
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5 text-xs text-nk-text-muted tabular-nums">
+                        {u.joinedAt
+                          ? formatReviewDate(u.joinedAt, locale)
+                          : "—"}
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5">
+                        <StatusBadge
+                          color={u.status === "ACTIVE" ? "green" : "red"}
+                        >
+                          {u.status === "ACTIVE" ? t("stActive") : t("stBlocked")}
+                        </StatusBadge>
+                      </TableCell>
+                      <TableCell className="px-4 py-3.5 text-right">
+                        <div className="inline-flex justify-end">
+                          <RowActions
+                            ariaLabel={`${t("colAction")}: ${u.name}`}
+                          >
+                            {renderMenu(u)}
+                          </RowActions>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        )}
+      </AdminSurface>
     </AdminPageShell>
   );
 }

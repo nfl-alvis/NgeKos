@@ -1,16 +1,28 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { CalendarCheck, CheckCircle2, Clock, Search } from "lucide-react";
+import { CalendarCheck, Eye, RefreshCw } from "lucide-react";
+import AdminPageShell from "@/components/admin/AdminPageShell";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
+  AdminDirectorySkeleton,
+  AdminEmptyState,
+  AdminFilterTabs,
+  AdminGuardBanners,
+  AdminKpiStrip,
+  AdminSearchInput,
+  AdminSurface,
+} from "@/components/admin/AdminPrimitives";
+import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Table,
   TableBody,
@@ -19,147 +31,559 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import AdminPageShell, { AdminSection, AdminStat } from "@/components/admin/AdminPageShell";
-import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
-import { formatIDR } from "@/lib/utils";
 import { formatReviewDate } from "@/lib/adminReviewStore";
-import type { BookingStatus } from "@/lib/data/types";
+import { cn, formatIDR } from "@/lib/utils";
 
-const STATUS_COLOR: Record<BookingStatus, StatusColor> = {
+type ApiBookingStatus =
+  | "pending"
+  | "approved-awaiting-payment"
+  | "active"
+  | "rejected"
+  | "expired"
+  | "cancelled"
+  | "completed";
+
+type FilterTab = "all" | "pending" | "awaiting" | "active" | "closed";
+
+interface BookingRow {
+  id: string;
+  code: string;
+  applicantName: string;
+  applicantEmail: string;
+  applicantPhone: string;
+  propertyName: string;
+  roomType: string;
+  roomNumber: string;
+  city: string;
+  startDate: string;
+  durationMonths: number;
+  monthlyPrice: number;
+  depositAmount: number | null;
+  note: string | null;
+  status: ApiBookingStatus;
+  createdAt: string;
+}
+
+const STATUS_COLOR: Record<ApiBookingStatus, StatusColor> = {
   pending: "yellow",
   "approved-awaiting-payment": "blue",
   active: "green",
+  completed: "green",
   rejected: "red",
   expired: "gray",
   cancelled: "gray",
 };
 
-/** Pantau seluruh pemesanan lintas properti. */
+function toCamelStatus(s: string): string {
+  return s.replace(/(^|-)(\w)/g, (_, __, c: string) => c.toUpperCase());
+}
+
+interface ApiBookingDto {
+  id: string;
+  code?: string | null;
+  status?: string | null;
+  startDate?: string | null;
+  durationMonths?: number | null;
+  monthlyPriceSnapshot?: number | string | null;
+  monthlyPrice?: number | string | null;
+  amountSnapshot?: number | string | null;
+  depositSnapshot?: number | string | null;
+  note?: string | null;
+  createdAt?: string | null;
+  applicantName?: string | null;
+  propertyName?: string | null;
+  roomType?: { name?: string | null } | string | null;
+  roomNumber?: string | null;
+  city?: string | null;
+  applicant?: {
+    fullName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+  } | null;
+  property?: { name?: string | null; city?: string | null } | null;
+  roomUnit?: { number?: string | null } | null;
+}
+
+async function fetchBookingsSnapshot(): Promise<
+  { kind: "ok"; items: BookingRow[] } | { kind: "auth" | "server" }
+> {
+  try {
+    const res = await fetch("/api/bookings?limit=100", { cache: "no-store" });
+    if (res.status === 401 || res.status === 403) return { kind: "auth" };
+    if (!res.ok) return { kind: "server" };
+
+    const json = (await res.json()) as { data?: ApiBookingDto[] };
+    const raw = Array.isArray(json.data) ? json.data : [];
+    const mapped: BookingRow[] = raw.map((b) => {
+      const normalized = (
+        typeof b.status === "string"
+          ? b.status.toLowerCase().replace(/_/g, "-")
+          : "pending"
+      ) as ApiBookingStatus;
+      const resolvedRoomType =
+        typeof b.roomType === "string"
+          ? b.roomType
+          : b.roomType?.name || "—";
+      return {
+        id: b.id,
+        code: b.code || String(b.id).slice(0, 8).toUpperCase(),
+        applicantName: b.applicant?.fullName || b.applicantName || "Tenant",
+        applicantEmail: b.applicant?.email || "",
+        applicantPhone: b.applicant?.phone || "—",
+        propertyName: b.property?.name || b.propertyName || "—",
+        roomType: resolvedRoomType,
+        roomNumber: b.roomUnit?.number || b.roomNumber || "—",
+        city: b.property?.city || b.city || "—",
+        startDate:
+          typeof b.startDate === "string" ? b.startDate.slice(0, 10) : "",
+        durationMonths: Number(b.durationMonths || 1),
+        monthlyPrice: Number(
+          b.monthlyPriceSnapshot ?? b.monthlyPrice ?? b.amountSnapshot ?? 0,
+        ),
+        depositAmount:
+          b.depositSnapshot != null ? Number(b.depositSnapshot) : null,
+        note: typeof b.note === "string" && b.note.trim() ? b.note : null,
+        status: STATUS_COLOR[normalized] ? normalized : "pending",
+        createdAt: typeof b.createdAt === "string" ? b.createdAt : "",
+      };
+    });
+
+    mapped.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return { kind: "ok", items: mapped };
+  } catch {
+    return { kind: "server" };
+  }
+}
+
 export default function AdminBookingsPage() {
   const t = useTranslations("admin.bookings");
+  const ts = useTranslations("admin.shared");
   const locale = useLocale();
-  const [bookingsList, setBookingsList] = useState<any[]>([]);
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<"all" | BookingStatus>("all");
+
+  const [bookingsList, setBookingsList] = useState<BookingRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [authError, setAuthError] = useState<"auth" | "server" | null>(null);
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<FilterTab>("all");
+  const [detail, setDetail] = useState<BookingRow | null>(null);
+
+  const applyOutcome = useCallback(
+    (
+      outcome: { kind: "ok"; items: BookingRow[] } | { kind: "auth" | "server" },
+    ) => {
+      if (outcome.kind === "ok") {
+        setAuthError(null);
+        setBookingsList(outcome.items);
+      } else {
+        setAuthError(outcome.kind);
+        if (outcome.kind === "auth") setBookingsList([]);
+      }
+      setIsLoading(false);
+    },
+    [],
+  );
+
+  const reloadBookings = useCallback(async () => {
+    setIsLoading(true);
+    setAuthError(null);
+    const outcome = await fetchBookingsSnapshot();
+    applyOutcome(outcome);
+  }, [applyOutcome]);
 
   useEffect(() => {
-    fetch("/api/bookings")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (json?.data && Array.isArray(json.data)) {
-          const mapped = json.data.map((b: any) => ({
-            id: b.id,
-            applicantName: b.applicant?.fullName || b.user?.fullName || b.applicantName || "Penyewa",
-            applicantPhone: b.applicant?.phone || b.user?.phone || b.applicantPhone || "-",
-            propertyName: b.property?.name || b.propertyName || "-",
-            roomType: b.roomType?.name || b.roomType || "Kamar",
-            roomNumber: b.roomUnit?.number || b.roomNumber || "-",
-            city: b.property?.city || b.city || "-",
-            startDate: typeof b.startDate === "string" ? b.startDate.slice(0, 10) : "",
-            monthlyPrice: Number(b.monthlyPrice || b.amountSnapshot || 0),
-            status: (b.status ? b.status.toLowerCase().replace(/_/g, "-") : "pending") as BookingStatus,
-            createdAt: typeof b.createdAt === "string" ? b.createdAt : "",
-          }));
-          setBookingsList(mapped.sort((a: any, b: any) => (b.createdAt || "").localeCompare(a.createdAt || "")));
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        setIsLoading(false);
-      });
-  }, []);
+    let active = true;
+    fetchBookingsSnapshot().then((outcome) => {
+      if (active) applyOutcome(outcome);
+    });
+    return () => {
+      active = false;
+    };
+  }, [applyOutcome]);
 
-  const all = bookingsList;
+  const counts = useMemo(() => {
+    const pending = bookingsList.filter((b) => b.status === "pending").length;
+    const awaiting = bookingsList.filter(
+      (b) => b.status === "approved-awaiting-payment",
+    ).length;
+    const active = bookingsList.filter((b) => b.status === "active").length;
+    const closed = bookingsList.filter(
+      (b) =>
+        b.status === "completed" ||
+        b.status === "rejected" ||
+        b.status === "expired" ||
+        b.status === "cancelled",
+    ).length;
+    return { total: bookingsList.length, pending, awaiting, active, closed };
+  }, [bookingsList]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return all
-      .filter((b) => (status === "all" ? true : b.status === status))
-      .filter((b) =>
-        q ? `${b.id} ${b.propertyName} ${b.applicantName} ${b.city}`.toLowerCase().includes(q) : true
-      );
-  }, [all, search, status]);
+    return bookingsList
+      .filter((b) => {
+        if (tab === "pending") return b.status === "pending";
+        if (tab === "awaiting") return b.status === "approved-awaiting-payment";
+        if (tab === "active") return b.status === "active";
+        if (tab === "closed") {
+          return (
+            b.status === "completed" ||
+            b.status === "rejected" ||
+            b.status === "expired" ||
+            b.status === "cancelled"
+          );
+        }
+        return true;
+      })
+      .filter((b) => {
+        if (!q) return true;
+        return [
+          b.code,
+          b.id,
+          b.propertyName,
+          b.applicantName,
+          b.applicantPhone,
+          b.city,
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+      });
+  }, [bookingsList, tab, search]);
 
-  const countOf = (s: BookingStatus) => all.filter((b) => b.status === s).length;
-  const camel = (s: string) => s.replace(/(^|-)(\w)/g, (_, __, c) => c.toUpperCase());
+  if (isLoading) {
+    return (
+      <AdminDirectorySkeleton
+        title={t("title")}
+        kpis={4}
+        rows={6}
+        actionButtons={1}
+      />
+    );
+  }
 
   return (
-    <AdminPageShell title={t("title")}>
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <AdminStat label={t("statTotal")} value={String(all.length)} icon={CalendarCheck} tint={{ card: "bg-nk-section", icon: "bg-nk-warm text-nk-text-muted" }} note={t("statTotalNote")} />
-        <AdminStat label={t("statPending")} value={String(countOf("pending") + countOf("approved-awaiting-payment"))} icon={Clock} tint={{ card: "bg-[#FBF3DC]", icon: "bg-[#F3E3B8] text-[#8A6A1F]" }} note={t("statPendingNote")} />
-        <AdminStat label={t("statActive")} value={String(countOf("active"))} icon={CheckCircle2} tint={{ card: "bg-[#E9F4EC]", icon: "bg-[#CFE8D6] text-[#2F6B3C]" }} />
-      </div>
+    <AdminPageShell
+      title={t("title")}
+      badge={
+        <StatusBadge color="gray" className="tabular-nums">
+          {t("badgeCount", { count: counts.total })}
+        </StatusBadge>
+      }
+      actions={
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={reloadBookings}
+          disabled={isLoading}
+        >
+          <RefreshCw
+            className={cn("size-3.5", isLoading && "animate-spin")}
+            aria-hidden="true"
+          />
+          {ts("refreshBtn")}
+        </Button>
+      }
+    >
+      <AdminGuardBanners authError={authError} onRetry={reloadBookings} />
 
-      <AdminSection
+      <AdminKpiStrip
+        ariaLabel={t("title")}
+        items={[
+          {
+            label: t("statTotal"),
+            value: counts.total,
+            note: t("statTotalNote"),
+          },
+          {
+            label: t("statPending"),
+            value: counts.pending,
+            note: t("statPendingNote"),
+            dot: counts.pending > 0 ? "amber" : undefined,
+          },
+          {
+            label: t("statAwaitingPayment"),
+            value: counts.awaiting,
+            note: t("statAwaitingPaymentNote"),
+          },
+          {
+            label: t("statActive"),
+            value: counts.active,
+            note: t("statActiveNote"),
+            dot: counts.active > 0 ? "green" : undefined,
+          },
+        ]}
+      />
+
+      <AdminSurface
         title={t("listTitle")}
-        right={
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted" aria-hidden="true" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("searchPlaceholder")}
-                className="h-11 pl-9 md:h-9 md:w-64"
-              />
-            </div>
-            <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
-              <SelectTrigger className="h-11 w-52 md:h-9" aria-label={t("filterLabel")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t("filterAll")}</SelectItem>
-                {(Object.keys(STATUS_COLOR) as BookingStatus[]).map((s) => (
-                  <SelectItem key={s} value={s}>{t(`st${camel(s)}`)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+        subtitle={t("listSubtitle")}
+        toolbar={
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <AdminSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t("searchPlaceholder")}
+            />
+            <AdminFilterTabs
+              ariaLabel={t("filterLabel")}
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                { id: "all", label: t("filterAll"), count: counts.total },
+                { id: "pending", label: t("filterPending"), count: counts.pending },
+                {
+                  id: "awaiting",
+                  label: t("filterAwaiting"),
+                  count: counts.awaiting,
+                },
+                { id: "active", label: t("filterActive"), count: counts.active },
+                { id: "closed", label: t("filterClosed"), count: counts.closed },
+              ]}
+            />
           </div>
         }
-        bodyClass="overflow-hidden"
       >
-        <div className="overflow-x-auto">
-          <Table className="w-full text-sm">
-            <TableHeader>
-              <TableRow className="border-b border-nk-border text-left text-xs text-nk-text-muted">
-                <TableHead className="px-4 py-3 font-medium">{t("colId")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colApplicant")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colProperty")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colStart")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colPrice")}</TableHead>
-                <TableHead className="px-4 py-3 font-medium">{t("colStatus")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+        {rows.length === 0 ? (
+          <AdminEmptyState
+            icon={CalendarCheck}
+            title={t("empty")}
+            subtitle={ts("emptySubtitle")}
+            onReset={
+              search || tab !== "all"
+                ? () => {
+                    setSearch("");
+                    setTab("all");
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <>
+            {/* Mobile cards (<lg) */}
+            <div className="divide-y divide-nk-border lg:hidden">
               {rows.map((b) => (
-                <TableRow key={b.id} className="border-b border-nk-border last:border-b-0">
-                  <TableCell className="px-4 py-3 font-mono text-xs text-nk-text-muted">{b.id}</TableCell>
-                  <TableCell className="px-4 py-3">
-                    <p className="truncate font-medium text-nk-text">{b.applicantName}</p>
-                    <p className="truncate text-xs text-nk-text-muted">{b.applicantPhone}</p>
-                  </TableCell>
-                  <TableCell className="px-4 py-3">
-                    <p className="truncate text-nk-text">{b.propertyName}</p>
-                    <p className="truncate text-xs text-nk-text-muted">{b.roomType} · {b.roomNumber} · {b.city}</p>
-                  </TableCell>
-                  <TableCell className="px-4 py-3 text-nk-text-muted">{formatReviewDate(b.startDate, locale)}</TableCell>
-                  <TableCell className="px-4 py-3 whitespace-nowrap tabular-nums text-nk-text">{formatIDR(b.monthlyPrice)}</TableCell>
-                  <TableCell className="px-4 py-3">
-                    <StatusBadge color={STATUS_COLOR[b.status as BookingStatus] ?? "gray"}>{t(`st${camel(b.status)}`)}</StatusBadge>
-                  </TableCell>
-                </TableRow>
+                <article key={b.id} className="space-y-3 px-4 py-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-mono text-xs font-semibold text-nk-text">
+                        {b.code}
+                      </p>
+                      <p className="truncate text-sm font-semibold text-nk-text">
+                        {b.applicantName}
+                      </p>
+                      <p className="truncate text-xs text-nk-text-muted">
+                        {b.propertyName} · {b.roomType} ({b.roomNumber})
+                      </p>
+                    </div>
+                    <StatusBadge color={STATUS_COLOR[b.status] ?? "gray"}>
+                      {t(`st${toCamelStatus(b.status)}`)}
+                    </StatusBadge>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="text-nk-text-muted tabular-nums">
+                      {b.startDate
+                        ? formatReviewDate(b.startDate, locale)
+                        : "—"}
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <span className="font-semibold text-nk-text tabular-nums">
+                        {formatIDR(b.monthlyPrice)}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setDetail(b)}
+                      >
+                        {t("inspect")}
+                      </Button>
+                    </div>
+                  </div>
+                </article>
               ))}
-            </TableBody>
-          </Table>
-          {isLoading ? (
-            <p className="p-5 text-sm text-nk-text-muted">Memuat data pemesanan...</p>
-          ) : rows.length === 0 ? (
-            <p className="p-5 text-sm text-nk-text-muted">{t("empty")}</p>
-          ) : null}
-        </div>
-      </AdminSection>
+            </div>
+
+            {/* Desktop table (lg+) */}
+            <div className="hidden min-w-0 lg:block">
+              <Table className="w-full table-fixed text-sm">
+                <TableHeader>
+                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                    <TableHead className="w-[16%] px-5 py-3 font-medium">
+                      {t("colId")}
+                    </TableHead>
+                    <TableHead className="w-[18%] px-3 py-3 font-medium">
+                      {t("colApplicant")}
+                    </TableHead>
+                    <TableHead className="w-[23%] px-3 py-3 font-medium">
+                      {t("colProperty")}
+                    </TableHead>
+                    <TableHead className="w-[11%] px-3 py-3 font-medium">
+                      {t("colStart")}
+                    </TableHead>
+                    <TableHead className="w-[12%] px-3 py-3 font-medium">
+                      {t("colPrice")}
+                    </TableHead>
+                    <TableHead className="w-[14%] px-3 py-3 font-medium">
+                      {t("colStatus")}
+                    </TableHead>
+                    <TableHead className="w-[6%] px-5 py-3 text-right font-medium">
+                      <span className="sr-only">{t("inspect")}</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((b) => (
+                    <TableRow
+                      key={b.id}
+                      className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                    >
+                      <TableCell className="px-5 py-3.5">
+                        <button
+                          type="button"
+                          onClick={() => setDetail(b)}
+                          className="font-mono text-xs font-medium whitespace-nowrap text-nk-text hover:underline focus-visible:outline-2 focus-visible:outline-nk-accent"
+                        >
+                          {b.code}
+                        </button>
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5">
+                        <p className="truncate font-medium text-nk-text">
+                          {b.applicantName}
+                        </p>
+                        <p className="truncate text-xs text-nk-text-muted tabular-nums">
+                          {b.applicantPhone}
+                        </p>
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5">
+                        <p className="truncate font-medium text-nk-text">
+                          {b.propertyName}
+                        </p>
+                        <p className="truncate text-xs text-nk-text-muted">
+                          {b.roomType} · {b.roomNumber} · {b.city}
+                        </p>
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5 text-xs whitespace-nowrap text-nk-text-muted tabular-nums">
+                        {b.startDate
+                          ? formatReviewDate(b.startDate, locale)
+                          : "—"}
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5 font-medium whitespace-nowrap text-nk-text tabular-nums">
+                        {formatIDR(b.monthlyPrice)}
+                      </TableCell>
+                      <TableCell className="px-3 py-3.5">
+                        <StatusBadge
+                          color={STATUS_COLOR[b.status] ?? "gray"}
+                          className="whitespace-nowrap"
+                        >
+                          {t(`st${toCamelStatus(b.status)}`)}
+                        </StatusBadge>
+                      </TableCell>
+                      <TableCell className="px-5 py-3.5 text-right">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-8"
+                          onClick={() => setDetail(b)}
+                          aria-label={`${t("inspect")} ${b.code}`}
+                        >
+                          <Eye
+                            className="size-4 text-nk-text-muted"
+                            aria-hidden="true"
+                          />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        )}
+      </AdminSurface>
+
+      <Dialog open={detail !== null} onOpenChange={(o) => !o && setDetail(null)}>
+        <DialogContent className="border-nk-border bg-nk-surface sm:max-w-md">
+          {detail && (
+            <>
+              <DialogHeader>
+                <DialogTitle>{t("detailTitle")}</DialogTitle>
+                <DialogDescription className="font-mono text-xs">
+                  {detail.code}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-3 rounded-lg border border-nk-border bg-nk-bg/60 p-3.5">
+                  <div className="min-w-0">
+                    <p className="text-nk-text-muted">{t("colApplicant")}</p>
+                    <p className="mt-0.5 truncate font-medium text-nk-text">
+                      {detail.applicantName}
+                    </p>
+                    <p className="truncate text-nk-text-muted">
+                      {detail.applicantEmail || detail.applicantPhone}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-nk-text-muted">{t("colStatus")}</p>
+                    <div className="mt-1">
+                      <StatusBadge color={STATUS_COLOR[detail.status] ?? "gray"}>
+                        {t(`st${toCamelStatus(detail.status)}`)}
+                      </StatusBadge>
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-nk-text-muted">{t("colProperty")}</p>
+                    <p className="mt-0.5 truncate font-medium text-nk-text">
+                      {detail.propertyName}
+                    </p>
+                    <p className="truncate text-nk-text-muted">
+                      {detail.roomType} · {detail.roomNumber}
+                    </p>
+                  </div>
+                  <div className="tabular-nums">
+                    <p className="text-nk-text-muted">{t("colStart")}</p>
+                    <p className="mt-0.5 font-medium text-nk-text">
+                      {detail.startDate
+                        ? formatReviewDate(detail.startDate, locale)
+                        : "—"}
+                    </p>
+                    <p className="text-nk-text-muted">
+                      {t("detailDuration", { months: detail.durationMonths })}
+                    </p>
+                  </div>
+                  <div className="tabular-nums">
+                    <p className="text-nk-text-muted">{t("colPrice")}</p>
+                    <p className="mt-0.5 font-semibold text-nk-text">
+                      {formatIDR(detail.monthlyPrice)}
+                    </p>
+                  </div>
+                  <div className="tabular-nums">
+                    <p className="text-nk-text-muted">{t("detailDeposit")}</p>
+                    <p className="mt-0.5 font-medium text-nk-text">
+                      {detail.depositAmount != null && detail.depositAmount > 0
+                        ? formatIDR(detail.depositAmount)
+                        : t("detailNoDeposit")}
+                    </p>
+                  </div>
+                </div>
+
+                {detail.note && (
+                  <div className="rounded-lg border border-nk-border p-3">
+                    <p className="font-medium text-nk-text">{t("detailNote")}</p>
+                    <p className="mt-1 text-nk-text-muted">{detail.note}</p>
+                  </div>
+                )}
+              </div>
+
+              <DialogFooter>
+                <Button size="sm" onClick={() => setDetail(null)}>
+                  {ts("close")}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </AdminPageShell>
   );
 }
