@@ -11,19 +11,19 @@ import {
   History,
   Inbox,
   RefreshCw,
-  Search,
   XCircle,
 } from "lucide-react";
 import AdminPageShell from "@/components/admin/AdminPageShell";
 import {
+  AdminFilterTabs,
   AdminKpiStrip,
   AdminKpiStripSkeleton,
+  AdminSearchInput,
 } from "@/components/admin/AdminPrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import VerificationDetailDialog from "@/components/VerificationDetailDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -371,9 +371,9 @@ export default function AdminVerificationHistoryPage() {
                 <Skeleton className="h-5 w-36" />
                 <Skeleton className="h-3.5 w-72 max-w-full" />
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <Skeleton className="h-9 w-full sm:w-64" />
-                <Skeleton className="h-9 w-56" />
+              <div className="flex items-center gap-2">
+                <Skeleton className="h-9 flex-1 sm:w-72 sm:flex-initial" />
+                <Skeleton className="size-9 shrink-0 rounded-lg" />
               </div>
             </CardHeader>
             <CardContent className="divide-y divide-nk-border p-0">
@@ -482,46 +482,18 @@ export default function AdminVerificationHistoryPage() {
             </p>
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted"
-                aria-hidden="true"
-              />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("searchPlaceholder")}
-                aria-label={t("searchPlaceholder")}
-                className="h-9 w-full pl-9 sm:w-64"
-              />
-            </div>
-
-            <div
-              role="tablist"
-              aria-label={t("colStatus")}
-              className="inline-flex overflow-x-auto rounded-lg border border-nk-border bg-nk-warm p-1"
-            >
-              {filterTabs.map((tab) => {
-                const active = filter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    role="tab"
-                    type="button"
-                    aria-selected={active}
-                    onClick={() => setFilter(tab.id)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors tabular-nums ${
-                      active
-                        ? "bg-nk-surface text-nk-text shadow-xs ring-1 ring-nk-border"
-                        : "text-nk-text-muted hover:text-nk-text"
-                    }`}
-                  >
-                    {tab.label} ({tab.count})
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex items-center gap-2">
+            <AdminSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t("searchPlaceholder")}
+            />
+            <AdminFilterTabs
+              ariaLabel={t("colStatus")}
+              value={filter}
+              onChange={setFilter}
+              tabs={filterTabs}
+            />
           </div>
         </div>
 

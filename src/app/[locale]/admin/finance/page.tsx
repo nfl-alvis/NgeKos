@@ -9,7 +9,6 @@ import {
   Download,
   Loader2,
   Percent,
-  Search,
   Undo2,
   WalletCards,
 } from "lucide-react";
@@ -22,8 +21,10 @@ import {
 } from "@/components/ui/chart";
 import AdminPageShell from "@/components/admin/AdminPageShell";
 import {
+  AdminFilterTabs,
   AdminKpiStrip,
   AdminKpiStripSkeleton,
+  AdminSearchInput,
 } from "@/components/admin/AdminPrimitives";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -418,9 +419,9 @@ export default function AdminFinancePage() {
                 <Skeleton className="h-5 w-40" />
                 <Skeleton className="h-3.5 w-72 max-w-full" />
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <Skeleton className="h-9 w-full sm:w-64" />
-                <Skeleton className="h-9 w-56" />
+              <div className="flex items-center gap-2">
+                <Skeleton className="h-9 flex-1 sm:w-72 sm:flex-initial" />
+                <Skeleton className="size-9 shrink-0 rounded-lg" />
               </div>
             </CardHeader>
             <CardContent className="divide-y divide-nk-border p-0">
@@ -581,59 +582,35 @@ export default function AdminFinancePage() {
             </p>
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted"
-                aria-hidden="true"
-              />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t("payoutSearch")}
-                aria-label={t("payoutSearch")}
-                className="h-9 w-full pl-9 sm:w-64"
-              />
-            </div>
-
-            <div
-              role="tablist"
-              aria-label={t("colStatus")}
-              className="inline-flex overflow-x-auto rounded-lg border border-nk-border bg-nk-warm p-1"
-            >
-              {(
-                [
-                  { id: "ALL", label: t("filterAll") },
-                  {
-                    id: "PENDING",
-                    label:
-                      pendingPayouts.length > 0
-                        ? `${t("filterPending")} (${pendingPayouts.length})`
-                        : t("filterPending"),
-                  },
-                  { id: "COMPLETED", label: t("filterCompleted") },
-                  { id: "REJECTED", label: t("filterRejected") },
-                ] as const
-              ).map((tab) => {
-                const active = payoutStatusFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setPayoutStatusFilter(tab.id)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
-                      active
-                        ? "bg-nk-surface text-nk-text shadow-xs ring-1 ring-nk-border"
-                        : "text-nk-text-muted hover:text-nk-text"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex items-center gap-2">
+            <AdminSearchInput
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder={t("payoutSearch")}
+            />
+            <AdminFilterTabs
+              ariaLabel={t("colStatus")}
+              value={payoutStatusFilter}
+              onChange={setPayoutStatusFilter}
+              tabs={[
+                { id: "ALL", label: t("filterAll"), count: payouts.length },
+                {
+                  id: "PENDING",
+                  label: t("filterPending"),
+                  count: pendingPayouts.length,
+                },
+                {
+                  id: "COMPLETED",
+                  label: t("filterCompleted"),
+                  count: payouts.filter((p) => p.status === "COMPLETED").length,
+                },
+                {
+                  id: "REJECTED",
+                  label: t("filterRejected"),
+                  count: payouts.filter((p) => p.status === "REJECTED").length,
+                },
+              ]}
+            />
           </div>
         </div>
 

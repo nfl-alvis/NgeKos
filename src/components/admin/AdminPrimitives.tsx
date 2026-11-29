@@ -2,11 +2,20 @@
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
-import { AlertCircle, RefreshCw, Search, X } from "lucide-react";
+import { AlertCircle, ListFilter, RefreshCw, Search, X } from "lucide-react";
 import AdminPageShell from "@/components/admin/AdminPageShell";
 import { useSession } from "@/components/SessionProvider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -274,7 +283,7 @@ export function AdminSearchInput({
   const t = useTranslations("admin.shared");
 
   return (
-    <div className={cn("relative", className)}>
+    <div className={cn("relative min-w-0 flex-1 sm:flex-initial", className)}>
       <Search
         className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted"
         aria-hidden="true"
@@ -284,7 +293,7 @@ export function AdminSearchInput({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="h-9 w-full bg-nk-surface pl-9 pr-8 shadow-2xs sm:w-60"
+        className="h-9 w-full bg-nk-surface pl-9 pr-8 shadow-2xs sm:w-72"
       />
       {value && (
         <button
@@ -300,7 +309,7 @@ export function AdminSearchInput({
   );
 }
 
-/** Accessible segmented pill tabs with contrast-safe labels. */
+/** Accessible shadcn DropdownMenu triggered by a compact filter icon button. */
 export function AdminFilterTabs<T extends string>({
   tabs,
   value,
@@ -312,35 +321,56 @@ export function AdminFilterTabs<T extends string>({
   onChange: (next: T) => void;
   ariaLabel: string;
 }) {
+  const activeTab = tabs.find((tab) => tab.id === value) ?? tabs[0];
+  const defaultId = tabs[0]?.id;
+  const isFiltered = Boolean(defaultId) && value !== defaultId;
+
   return (
-    <div
-      role="tablist"
-      aria-label={ariaLabel}
-      className="inline-flex flex-wrap gap-1 rounded-lg border border-[#E2DFD7] bg-[#EFECE5] p-1 sm:flex-nowrap sm:gap-0"
-    >
-      {tabs.map((tab) => {
-        const active = value === tab.id;
-        return (
-          <button
-            key={tab.id}
-            role="tab"
-            type="button"
-            aria-selected={active}
-            onClick={() => onChange(tab.id)}
-            className={cn(
-              "rounded-md px-2.5 py-1 text-xs transition-all whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-nk-accent",
-              active
-                ? "bg-nk-surface font-semibold text-[#3A2618] shadow-xs ring-1 ring-black/5"
-                : "font-medium text-[#57534E] hover:text-nk-text",
-            )}
-          >
-            {tab.count !== undefined
-              ? `${tab.label} (${tab.count})`
-              : tab.label}
-          </button>
-        );
-      })}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label={`${ariaLabel}: ${activeTab?.label ?? ""}`}
+          className={cn(
+            "size-9 shrink-0 shadow-2xs transition-colors",
+            isFiltered
+              ? "border-[#C2633B]/60 bg-[#FDF8F6] text-[#9A4928] hover:border-[#C2633B] hover:bg-[#F3DFD7]/50"
+              : "bg-nk-surface text-nk-text-muted hover:text-nk-text",
+          )}
+        >
+          <ListFilter className="size-4" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuLabel className="text-xs font-medium text-nk-text-muted">
+          {ariaLabel}
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup
+          value={value}
+          onValueChange={(next) => onChange(next as T)}
+        >
+          {tabs.map((tab) => (
+            <DropdownMenuRadioItem
+              key={tab.id}
+              value={tab.id}
+              className="flex cursor-pointer items-center justify-between gap-2 text-xs"
+            >
+              <span className="truncate font-medium text-nk-text">
+                {tab.label}
+              </span>
+              {tab.count !== undefined && (
+                <span className="ml-auto rounded-md bg-nk-warm px-1.5 py-0.5 text-xs text-nk-text-muted tabular-nums">
+                  {tab.count}
+                </span>
+              )}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -430,9 +460,9 @@ export function AdminDirectorySkeleton({
               </div>
             </div>
             {(showSearch || showTabs) && (
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                {showSearch && <Skeleton className="h-9 w-full sm:w-56" />}
-                {showTabs && <Skeleton className="h-9 w-64 max-w-full" />}
+              <div className="flex items-center gap-2">
+                {showSearch && <Skeleton className="h-9 flex-1 sm:w-72 sm:flex-initial" />}
+                {showTabs && <Skeleton className="size-9 shrink-0 rounded-lg" />}
               </div>
             )}
           </CardHeader>

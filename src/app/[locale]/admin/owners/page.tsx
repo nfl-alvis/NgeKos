@@ -341,7 +341,7 @@ export default function AdminOwnersPage() {
         subtitle={t("listSubtitle")}
         icon={Users}
         toolbar={
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2">
             <AdminSearchInput
               value={search}
               onChange={setSearch}

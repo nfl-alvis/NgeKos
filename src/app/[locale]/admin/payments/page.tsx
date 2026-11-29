@@ -267,7 +267,7 @@ export default function AdminPaymentsPage() {
         subtitle={t("listSubtitle")}
         icon={CreditCard}
         toolbar={
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2">
             <AdminSearchInput
               value={search}
               onChange={setSearch}

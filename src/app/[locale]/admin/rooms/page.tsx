@@ -12,15 +12,15 @@ import {
   DoorOpen,
   Lock,
   RefreshCw,
-  Search,
   SlidersHorizontal,
   Wrench,
-  X,
 } from "lucide-react";
 import AdminPageShell, { useAdminToast } from "@/components/admin/AdminPageShell";
 import {
+  AdminFilterTabs,
   AdminKpiStrip,
   AdminKpiStripSkeleton,
+  AdminSearchInput,
 } from "@/components/admin/AdminPrimitives";
 import { useSession } from "@/components/SessionProvider";
 import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
@@ -34,7 +34,6 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatIDR } from "@/lib/utils";
 
@@ -184,9 +183,9 @@ function RoomsKpiAndMatrixSkeleton() {
             </div>
             <Skeleton className="h-9 w-full sm:w-64" />
           </div>
-          <div className="flex flex-col gap-2 border-t border-nk-border/70 pt-3 sm:flex-row sm:items-center sm:justify-between">
-            <Skeleton className="h-9 w-full sm:w-56" />
-            <Skeleton className="h-9 w-80 max-w-full" />
+          <div className="flex items-center justify-between gap-2 border-t border-nk-border/70 pt-3">
+            <Skeleton className="h-9 flex-1 sm:w-72 sm:flex-initial" />
+            <Skeleton className="size-9 shrink-0 rounded-lg" />
           </div>
         </CardHeader>
         <CardContent className="space-y-6 p-5">
@@ -868,57 +867,18 @@ function AdminRoomsContent() {
               </div>
 
               {units.length > 0 && (
-                <div className="flex flex-col gap-2 border-t border-nk-border/70 pt-3 xl:flex-row xl:items-center xl:justify-between">
-                  <div className="relative">
-                    <Search
-                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted"
-                      aria-hidden="true"
-                    />
-                    <Input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder={t("searchPlaceholder")}
-                      aria-label={t("searchPlaceholder")}
-                      className="h-9 w-full pl-9 pr-8 sm:w-56"
-                    />
-                    {search && (
-                      <button
-                        type="button"
-                        onClick={() => setSearch("")}
-                        aria-label={t("clearSearch")}
-                        className="absolute right-2 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-nk-text-muted hover:text-nk-text focus-visible:outline-2 focus-visible:outline-nk-accent"
-                      >
-                        <X className="size-3.5" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div
-                    role="tablist"
-                    aria-label={t("filterLabel")}
-                    className="inline-flex flex-wrap gap-1 rounded-lg border border-nk-border bg-nk-warm p-1 sm:flex-nowrap sm:gap-0"
-                  >
-                    {statusTabs.map((tab) => {
-                      const active = statusFilter === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          role="tab"
-                          type="button"
-                          aria-selected={active}
-                          onClick={() => setStatusFilter(tab.id)}
-                          className={cn(
-                            "rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors tabular-nums focus-visible:outline-2 focus-visible:outline-nk-accent",
-                            active
-                              ? "bg-nk-surface text-nk-text shadow-xs ring-1 ring-nk-border"
-                              : "text-[#57534E] hover:text-nk-text",
-                          )}
-                        >
-                          {tab.label} ({tab.count})
-                        </button>
-                      );
-                    })}
-                  </div>
+                <div className="flex items-center justify-between gap-2 border-t border-nk-border/70 pt-3">
+                  <AdminSearchInput
+                    value={search}
+                    onChange={setSearch}
+                    placeholder={t("searchPlaceholder")}
+                  />
+                  <AdminFilterTabs
+                    ariaLabel={t("filterLabel")}
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    tabs={statusTabs}
+                  />
                 </div>
               )}
             </div>

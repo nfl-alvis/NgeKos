@@ -294,7 +294,7 @@ export default function AdminReportsPage() {
         subtitle={t("listSubtitle")}
         icon={Flag}
         toolbar={
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2">
             <AdminSearchInput
               value={search}
               onChange={setSearch}

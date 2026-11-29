@@ -259,7 +259,7 @@ export default function AdminReviewsPage() {
         subtitle={t("listSubtitle")}
         icon={Star}
         toolbar={
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2">
             <AdminSearchInput
               value={search}
               onChange={setSearch}

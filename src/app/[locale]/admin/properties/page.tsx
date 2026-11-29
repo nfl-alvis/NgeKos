@@ -14,11 +14,9 @@ import {
   Percent,
   RefreshCw,
   RotateCcw,
-  Search,
   ShieldCheck,
   Star,
   Trash2,
-  X,
 } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import AdminPageShell, {
@@ -26,8 +24,10 @@ import AdminPageShell, {
   useAdminToast,
 } from "@/components/admin/AdminPageShell";
 import {
+  AdminFilterTabs,
   AdminKpiStrip,
   AdminKpiStripSkeleton,
+  AdminSearchInput,
 } from "@/components/admin/AdminPrimitives";
 import { useSession } from "@/components/SessionProvider";
 import { StatusBadge, type StatusColor } from "@/components/StatusBadge";
@@ -45,7 +45,6 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -337,9 +336,9 @@ function PropertiesLoadingSkeleton({
               <Skeleton className="h-5 w-40" />
               <Skeleton className="h-3.5 w-72 max-w-full" />
             </div>
-            <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
-              <Skeleton className="h-9 w-full sm:w-56" />
-              <Skeleton className="h-9 w-80 max-w-full" />
+            <div className="flex items-center gap-2">
+              <Skeleton className="h-9 flex-1 sm:w-72 sm:flex-initial" />
+              <Skeleton className="size-9 shrink-0 rounded-lg" />
             </div>
           </CardHeader>
           <CardContent className="divide-y divide-nk-border p-0">
@@ -821,57 +820,18 @@ export default function AdminPropertiesPage() {
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted"
-                aria-hidden="true"
-              />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("searchPlaceholder")}
-                aria-label={t("searchPlaceholder")}
-                className="h-9 w-full pl-9 pr-8 sm:w-56"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  aria-label={t("clearSearch")}
-                  className="absolute right-2 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-nk-text-muted hover:text-nk-text focus-visible:outline-2 focus-visible:outline-nk-accent"
-                >
-                  <X className="size-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
-            <div
-              role="tablist"
-              aria-label={t("filterLabel")}
-              className="inline-flex flex-wrap gap-1 rounded-lg border border-nk-border bg-nk-warm p-1 sm:flex-nowrap sm:gap-0"
-            >
-              {filterTabs.map((tab) => {
-                const active = statusTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    role="tab"
-                    type="button"
-                    aria-selected={active}
-                    onClick={() => setStatusTab(tab.id)}
-                    className={cn(
-                      "rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors tabular-nums focus-visible:outline-2 focus-visible:outline-nk-accent",
-                      active
-                        ? "bg-nk-surface text-nk-text shadow-xs ring-1 ring-nk-border"
-                        : "text-[#57534E] hover:text-nk-text",
-                    )}
-                  >
-                    {tab.label} ({tab.count})
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex items-center gap-2">
+            <AdminSearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder={t("searchPlaceholder")}
+            />
+            <AdminFilterTabs
+              ariaLabel={t("filterLabel")}
+              value={statusTab}
+              onChange={setStatusTab}
+              tabs={filterTabs}
+            />
           </div>
         </div>
 
