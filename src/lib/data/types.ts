@@ -225,11 +225,28 @@ export interface OwnerProfile {
   joinedAt: string;
 }
 
+export interface AdminReviewRoomType {
+  name: string;
+  pricePerMonth: number;
+  total?: number;
+}
+
 export interface AdminReviewEntry {
   id: string;
+  propertyId?: string;
   propertySlug: string;
   propertyName: string;
   city: string;
+  district?: string;
+  address?: string;
+  gender?: string;
+  roomCount?: number;
+  roomTypes?: AdminReviewRoomType[];
+  minPrice?: number;
+  depositAmount?: number | null;
+  distanceToCampusM?: number | null;
+  isVerified?: boolean;
+  images?: string[];
   ownerName: string;
   ownerEmail: string;
   ownerJoinedAt: string;
@@ -237,6 +254,7 @@ export interface AdminReviewEntry {
   /** only on history page */
   decidedAt?: string;
   decidedBy?: string;
+  decidedByEmail?: string;
   decision?: "approved" | "rejected";
   rejectionReason?: string;
 }

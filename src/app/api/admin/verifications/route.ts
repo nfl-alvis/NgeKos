@@ -97,7 +97,9 @@ export const GET = withApi(async (request: Request) => {
     const rows = await prisma.propertyVerification.findMany({
       where: isHistory ? { decision: { not: null } } : { decision: null },
       orderBy: isHistory ? { decidedAt: "desc" } : { submittedAt: "desc" },
+      take: isHistory ? 250 : undefined,
       include: {
+        decidedBy: { select: { id: true, fullName: true, email: true } },
         property: {
           include: {
             owner: { select: { id: true, fullName: true, email: true, createdAt: true } },
@@ -133,8 +135,16 @@ export const GET = withApi(async (request: Request) => {
       return successResponse([]);
     }
     // Fallback store
-    const localPending = await getLocalPendingProperties();
-    const fallbackRows = localPending.map((p: any) => ({
+    const localPending = (await getLocalPendingProperties()) as Array<
+      Record<string, unknown> & {
+        id: string;
+        ownerId?: string;
+        owner?: unknown;
+        images?: unknown[];
+        roomTypes?: unknown[];
+      }
+    >;
+    const fallbackRows = localPending.map((p) => ({
       id: `verif-${p.id}`,
       propertyId: p.id,
       submittedAt: new Date().toISOString(),
