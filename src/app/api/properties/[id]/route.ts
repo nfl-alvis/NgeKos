@@ -40,9 +40,20 @@ export const PATCH = withApi(async (request: Request, context: Context) => {
   return successResponse(updated);
 });
 
-export const DELETE = withApi(async (_request: Request, context: Context) => {
+export const DELETE = withApi(async (request: Request, context: Context) => {
   const { id } = await context.params;
   const { profile } = await requireUser(["OWNER", "ADMIN"]);
+
+  let reason: string | undefined;
+  try {
+    const body = (await request.clone().json()) as { reason?: unknown } | null;
+    if (body && typeof body.reason === "string" && body.reason.trim()) {
+      reason = body.reason.trim().slice(0, 500);
+    }
+  } catch {
+    // Optional JSON body; callers with empty body remain valid
+  }
+
   await deleteProperty(profile, id);
 
   if (profile.role === "ADMIN") {
@@ -51,12 +62,15 @@ export const DELETE = withApi(async (_request: Request, context: Context) => {
       action: "property.delete",
       entityType: "PROPERTY",
       entityId: id,
-      description: `Admin ${profile.fullName} deleted property ${id}`,
+      description: reason
+        ? `Admin ${profile.fullName} deleted property ${id}: ${reason}`
+        : `Admin ${profile.fullName} deleted property ${id}`,
       metadata: {
         target: `Property ${id}`,
         propertyId: id,
+        ...(reason ? { reason } : {}),
       },
-      request: _request,
+      request,
     });
   }
 
