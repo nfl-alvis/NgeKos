@@ -5,6 +5,7 @@ import { Prisma, type BookingStatus, type Profile } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canTransitionBooking } from "@/server/booking-policy";
 import { bookingIdentifierWhere } from "@/server/booking-identifier";
+import { calculateLeaseEndDate } from "@/server/lease-extension-policy";
 import { propertyIdentifierWhere } from "@/server/properties";
 import { ApiError } from "@/server/http";
 import type { BookingCreateInput } from "@/server/validation";
@@ -29,9 +30,23 @@ const bookingInclude = {
 
 type BookingRecord = Prisma.BookingGetPayload<{ include: typeof bookingInclude }>;
 
+function resolveBookingEndDate(booking: BookingRecord): string | null {
+  const withEnd = booking as BookingRecord & {
+    endDate?: Date | string | null;
+    agreement?: { endDate?: Date | string | null } | null;
+  };
+  if (withEnd.endDate) return new Date(withEnd.endDate).toISOString();
+  if (withEnd.agreement?.endDate) return new Date(withEnd.agreement.endDate).toISOString();
+  if (!booking.startDate) return null;
+  const start = new Date(booking.startDate);
+  if (Number.isNaN(start.getTime())) return null;
+  return calculateLeaseEndDate(start, Number(booking.durationMonths) || 1).toISOString();
+}
+
 function bookingDto(booking: BookingRecord) {
   return {
     ...booking,
+    endDate: resolveBookingEndDate(booking),
     monthlyPriceSnapshot: Number(booking.monthlyPriceSnapshot),
     depositSnapshot: booking.depositSnapshot === null ? null : Number(booking.depositSnapshot),
   };

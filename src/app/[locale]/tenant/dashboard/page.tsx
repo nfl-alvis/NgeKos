@@ -41,6 +41,7 @@ import { cn, formatIDR } from "@/lib/utils";
 import { useSession } from "@/components/SessionProvider";
 import { FACILITY_META } from "@/lib/data/facilities";
 import type { Facility } from "@/lib/data/types";
+import { calculateLeaseEndDate, getLeaseExpirationInfo } from "@/server/lease-extension-policy";
 
 type ApiFacility = {
   key: string;
@@ -53,7 +54,9 @@ type ApiBooking = {
   id: string;
   status: string;
   startDate: string;
-  endDate: string;
+  durationMonths?: number;
+  endDate?: string | null;
+  terminationStatus?: string | null;
   monthlyPriceSnapshot: number;
   depositSnapshot?: number | null;
   checkedInAt?: string | null;
@@ -241,12 +244,20 @@ export default function TenantDashboardPage() {
   const propertyAddress = propertyDetail?.address || activeBooking?.property?.address || activeBooking?.property?.city || "";
   const propertySlug = propertyDetail?.slug || activeBooking?.property?.slug || "";
 
-  // Days left in lease
+  // Days left in lease (always derive cleanly from startDate + durationMonths if API endDate absent)
   const today = new Date();
-  const leaseEndDate = activeBooking?.endDate ? new Date(activeBooking.endDate) : null;
-  const daysLeft = leaseEndDate
-    ? Math.max(0, Math.round((leaseEndDate.getTime() - today.getTime()) / 86_400_000))
-    : 0;
+  const leaseExpiration = activeBooking?.startDate
+    ? getLeaseExpirationInfo({
+        startDate: activeBooking.startDate,
+        durationMonths: Number(activeBooking.durationMonths) || 1,
+        status: activeBooking.status,
+        checkedOutAt: activeBooking.checkedOutAt,
+        referenceDate: today,
+      })
+    : null;
+  const resolvedEndDate =
+    activeBooking?.endDate || (leaseExpiration ? leaseExpiration.endDate.toISOString() : "");
+  const daysLeft = leaseExpiration ? Math.max(0, leaseExpiration.daysRemaining) : 0;
 
   // Invoice calculations
   const isInvoicePaid = (inv: ApiInvoice) =>
@@ -268,14 +279,21 @@ export default function TenantDashboardPage() {
   // Agreement records from live booking history
   const agreements = bookings
     .filter((b) => ["ACTIVE", "COMPLETED", "APPROVED_AWAITING_PAYMENT"].includes(b.status))
-    .map((b) => ({
-      id: b.id,
-      period: `${fmtDate(b.startDate)} - ${fmtDate(b.endDate)}`,
-      property: b.property?.name || propertyName,
-      room: b.roomUnit?.number ? `${t("roomLabel")} ${b.roomUnit.number}` : b.roomType?.name || t("roomLabel"),
-      rent: Number(b.monthlyPriceSnapshot) || 0,
-      isActive: b.id === activeBooking?.id,
-    }));
+    .map((b) => {
+      const bEnd =
+        b.endDate ||
+        (b.startDate
+          ? calculateLeaseEndDate(b.startDate, Number(b.durationMonths) || 1).toISOString()
+          : "");
+      return {
+        id: b.id,
+        period: `${fmtDate(b.startDate)} - ${fmtDate(bEnd)}`,
+        property: b.property?.name || propertyName,
+        room: b.roomUnit?.number ? `${t("roomLabel")} ${b.roomUnit.number}` : b.roomType?.name || t("roomLabel"),
+        rent: Number(b.monthlyPriceSnapshot) || 0,
+        isActive: b.id === activeBooking?.id,
+      };
+    });
 
   // Dynamic chart data based on invoices or current lease
   const chartData = months.map((label, i) => {
@@ -323,7 +341,7 @@ export default function TenantDashboardPage() {
     {
       label: t("statAgreement"),
       value: t("statDaysLeft", { count: daysLeft }),
-      note: activeBooking ? `${fmtDate(activeBooking.startDate)} - ${fmtDate(activeBooking.endDate)}` : "",
+      note: activeBooking ? `${fmtDate(activeBooking.startDate)} - ${fmtDate(resolvedEndDate)}` : "",
       icon: CalendarClock,
       tint: { card: "bg-[#FBF3DC]", icon: "bg-[#F3E3B8] text-[#8A6A1F]" },
     },
@@ -485,7 +503,10 @@ export default function TenantDashboardPage() {
           )}
 
           {/* Lease Expiration Notice Banner (H-30 & H-7) */}
-          {daysLeft <= 30 && !activeBooking.checkedOutAt && (
+          {leaseExpiration?.isExpiringNotice &&
+            activeBooking.status === "ACTIVE" &&
+            !activeBooking.checkedOutAt &&
+            activeBooking.terminationStatus !== "REQUESTED" && (
             <div
               className={`mb-6 p-4 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
                 daysLeft <= 7
@@ -587,7 +608,7 @@ export default function TenantDashboardPage() {
                 </dd>
                 <dt className="text-nk-text-muted">{t("agreement")}</dt>
                 <dd className="text-right font-medium text-nk-text">
-                  {fmtDate(activeBooking.startDate)} - {fmtDate(activeBooking.endDate)}
+                  {fmtDate(activeBooking.startDate)} - {fmtDate(resolvedEndDate)}
                 </dd>
                 <dt className="text-nk-text-muted">{t("statAgreement")}</dt>
                 <dd className="text-right font-medium tabular-nums text-nk-text">

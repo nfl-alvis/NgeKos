@@ -433,4 +433,28 @@ describe("Tenant Contract & Booking API Invariants (Tahap 2.3)", () => {
       })
     );
   });
+
+  it("12. Computes lease endDate from startDate and durationMonths in booking responses", async () => {
+    h.mockBooking.findMany.mockResolvedValueOnce([
+      {
+        id: "b-3m",
+        code: "BK-20261101-3M",
+        applicantId: TENANT_A.id,
+        status: "ACTIVE",
+        startDate: new Date("2026-11-01T00:00:00.000Z"),
+        durationMonths: 3,
+        monthlyPriceSnapshot: new Prisma.Decimal(1500000),
+        depositSnapshot: new Prisma.Decimal(500000),
+        property: { id: "p-1", slug: "kost-damai", name: "Kost Damai", city: "Bandung", ownerId: OWNER_PROFILE.id, owner: OWNER_PROFILE },
+        roomType: { id: "rt-1", name: "Room A", sizeM2: 12 },
+        roomUnit: { id: "ru-1", number: "101", status: "OCCUPIED" },
+        applicant: TENANT_A,
+        history: [],
+      },
+    ]);
+    h.mockBooking.count.mockResolvedValueOnce(1);
+
+    const res = await listBookings(TENANT_A, 1, 20);
+    expect(res.items[0].endDate).toBe("2027-02-01T00:00:00.000Z");
+  });
 });
