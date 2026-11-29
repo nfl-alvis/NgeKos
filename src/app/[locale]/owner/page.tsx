@@ -40,6 +40,12 @@ import DashboardShell from "@/components/DashboardShell";
 import OwnerDashboardInsights from "@/components/OwnerDashboardInsights";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getKosImage } from "@/lib/kosImages";
+import {
+  computeOwnerChartData,
+  computeOwnerKpiSparks,
+  computeOwnerStarDistribution,
+  type OwnerRevenueRange,
+} from "@/lib/owner-dashboard-metrics";
 import { cn, formatIDR } from "@/lib/utils";
 import { useSession } from "@/components/SessionProvider";
 import {
@@ -49,7 +55,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-type RevenueRange = "weekly" | "monthly" | "yearly";
+type RevenueRange = OwnerRevenueRange;
 
 const ACTIVITY_COLORS = {
   approved: "bg-emerald-100 text-emerald-700",
@@ -57,13 +63,6 @@ const ACTIVITY_COLORS = {
   booking: "bg-amber-100 text-amber-700",
   maintenance: "bg-purple-100 text-purple-700",
   expired: "bg-gray-100 text-gray-700",
-};
-
-const SPARKS = {
-  revenue: [19.2, 21.4, 20.1, 23.8, 22.6, 26.9, 29.4, 33.7],
-  occupancy: [52, 55, 55, 58, 58, 55, 55, 55],
-  arrears: [4.2, 3.9, 3.6, 3.4, 3.0, 2.9, 2.6, 2.5],
-  bookings: [1, 2, 2, 3, 4, 4, 5, 5],
 };
 
 function StarIcon({ className }: { className?: string }) {
@@ -151,6 +150,10 @@ export default function OwnerDashboardPage() {
   const [dbBookings, setDbBookings] = useState<any[] | null>(null);
   const [dbInvoices, setDbInvoices] = useState<any[]>([]);
   const [dbReviews, setDbReviews] = useState<any[]>([]);
+  const [walletSummary, setWalletSummary] = useState<{ balance: number; heldBalance: number }>({
+    balance: 0,
+    heldBalance: 0,
+  });
   const [dynMetrics, setDynMetrics] = useState<{
     revenue: number;
     filled: number;
@@ -166,12 +169,22 @@ export default function OwnerDashboardPage() {
     let cancelled = false;
     async function checkProperties() {
       try {
-        const [propRes, bookRes, invRes, revRes] = await Promise.all([
+        const [propRes, bookRes, invRes, revRes, walletRes] = await Promise.all([
           fetch("/api/properties?mine=true"),
           fetch("/api/bookings"),
           fetch("/api/invoices"),
           fetch("/api/reviews"),
+          fetch("/api/wallet"),
         ]);
+        if (walletRes.ok && !cancelled) {
+          const wJson = await walletRes.json().catch(() => null);
+          if (wJson?.data) {
+            setWalletSummary({
+              balance: Number(wJson.data.balance || 0),
+              heldBalance: Number(wJson.data.heldBalance || 0),
+            });
+          }
+        }
         if (propRes.ok) {
           const propJson = await propRes.json();
           const props = Array.isArray(propJson.data) ? propJson.data : [];
@@ -302,11 +315,7 @@ export default function OwnerDashboardPage() {
       ? rated.reduce((s, r) => s + r.property.rating * r.property.reviewCount, 0) / reviewTotal
       : 0;
 
-  const dist = [5, 4, 3, 2, 1].map((star) => ({
-    star,
-    weight: Math.max(0, Math.exp(-Math.abs(star - reviewAvg) * 1.1)),
-  }));
-  const distSum = dist.reduce((s, d) => s + d.weight, 0) || 1;
+  const dist = computeOwnerStarDistribution(dbReviews);
 
   const fmtDate = (iso: string) => {
     if (!iso) return "-";
@@ -350,17 +359,7 @@ export default function OwnerDashboardPage() {
         ? (t.raw("years") as string[])
         : monthNames;
 
-  const chartData = chartLabels.map((label, i) => {
-    const matched = dbInvoices.filter((inv: any) => {
-      if (inv.status !== "PAID") return false;
-      const d = new Date(inv.paidAt || inv.dueDate || inv.createdAt);
-      if (range === "monthly") return d.getMonth() === i;
-      return false;
-    });
-    const sum = matched.reduce((acc, inv) => acc + Number(inv.amount || 0), 0);
-    const valInMillions = Math.round((sum / 1_000_000) * 10) / 10;
-    return { label, value: valInMillions };
-  });
+  const chartData = computeOwnerChartData(dbInvoices, range, chartLabels);
 
   const revenueTotal = chartData.reduce((a, v) => a + v.value, 0);
   const chartConfig = {
@@ -375,50 +374,7 @@ export default function OwnerDashboardPage() {
   const displayPending = dynMetrics ? dynMetrics.pendingCount : pending.length;
   const displayOccupancy = displayTotalRooms > 0 ? Math.round((displayFilled / displayTotalRooms) * 100) : 0;
 
-  const stats = [
-    {
-      id: "stat-revenue",
-      label: t("statRevenue"),
-      value: formatIDR(displayRevenue),
-      note: t("statRevenueChange"),
-      up: true,
-      icon: TrendingUp,
-      iconColor: "bg-emerald-100 text-emerald-700",
-      spark: SPARKS.revenue,
-      sparkColor: "#2F6B3C",
-    },
-    {
-      id: "stat-occupancy",
-      label: t("statOccupancy"),
-      value: `${displayOccupancy}%`,
-      note: t("statOccupancyNote", { filled: displayFilled, total: displayTotalRooms }),
-      icon: BedDouble,
-      iconColor: "bg-blue-100 text-blue-700",
-      spark: SPARKS.occupancy,
-      sparkColor: "#33517C",
-    },
-    {
-      id: "stat-bookings",
-      label: t("statNewBookings"),
-      value: String(displayPending),
-      note: displayPending > 0 ? t("statNeedsResponse") : (isEn ? "No queue" : "Tidak ada antrean"),
-      badge: displayPending > 0,
-      icon: CalendarClock,
-      iconColor: "bg-amber-100 text-amber-700",
-      spark: SPARKS.bookings,
-      sparkColor: "#D97706",
-    },
-    {
-      id: "stat-arrears",
-      label: t("statArrears"),
-      value: formatIDR(displayArrearsSum),
-      note: t("statArrearsNote", { count: displayArrears }),
-      icon: AlertCircle,
-      iconColor: "bg-rose-100 text-rose-700",
-      spark: SPARKS.arrears,
-      sparkColor: "#DC2626",
-    },
-  ];
+  const sparks = computeOwnerKpiSparks(dbInvoices, dbBookings || [], displayOccupancy);
 
   if (hasProperties === false) {
     const displayName = user?.name ? user.name.split(" ")[0] : "Pemilik Kos";
@@ -497,10 +453,14 @@ export default function OwnerDashboardPage() {
         <StatCard
           label={t("statRevenue")}
           value={formatIDR(displayRevenue)}
-          note={`Platform fee ${formatIDR(0)}`}
+          note={
+            isEn
+              ? `0% commission · Escrow ${formatIDR(walletSummary.heldBalance)}`
+              : `0% komisi owner · Escrow ${formatIDR(walletSummary.heldBalance)}`
+          }
           icon={TrendingUp}
           tint={{ card: "bg-[#E9F4EC]", icon: "bg-[#CFE8D6] text-[#2F6B3C]" }}
-          spark={SPARKS.revenue}
+          spark={sparks.revenue}
           sparkColor="#2F6B3C"
         />
         <StatCard
@@ -509,7 +469,7 @@ export default function OwnerDashboardPage() {
           note={t("statOccupancyNote", { filled: displayFilled, total: displayTotalRooms })}
           icon={DoorOpen}
           tint={{ card: "bg-[#FBF3DC]", icon: "bg-[#F3E3B8] text-[#8A6A1F]" }}
-          spark={SPARKS.occupancy}
+          spark={sparks.occupancy}
           sparkColor="#8A6A1F"
         />
         <StatCard
@@ -518,7 +478,7 @@ export default function OwnerDashboardPage() {
           note={displayPending > 0 ? t("statNeedsResponse") : (isEn ? "No pending request" : "Tidak ada antrean")}
           icon={Building2}
           tint={{ card: "bg-[#E8EFF8]", icon: "bg-[#D3E0F0] text-[#33517C]" }}
-          spark={SPARKS.bookings}
+          spark={sparks.bookings}
           sparkColor="#33517C"
         />
         <StatCard
@@ -527,7 +487,7 @@ export default function OwnerDashboardPage() {
           note={t("statArrearsNote", { count: displayArrears })}
           icon={AlertCircle}
           tint={{ card: "bg-[#FAEAE8]", icon: "bg-[#F5D5D1] text-[#9C3B32]" }}
-          spark={SPARKS.arrears}
+          spark={sparks.arrears}
           sparkColor="#9C3B32"
         />
       </div>
@@ -902,24 +862,20 @@ export default function OwnerDashboardPage() {
                   </p>
                 </div>
                 <div className="flex-1 space-y-1.5">
-                  {dist.map((d) => {
-                    const count = Math.round((reviewTotal * d.weight) / distSum);
-                    const pct = Math.round((d.weight / distSum) * 100);
-                    return (
-                      <div key={d.star} className="flex items-center gap-2 text-xs">
-                        <span className="w-3 text-right font-medium text-nk-text-muted">
-                          {d.star}
-                        </span>
-                        <Progress
-                          value={pct}
-                          className="h-1.5 flex-1 bg-nk-border [&>div]:bg-amber-400"
-                        />
-                        <span className="w-6 text-right text-[11px] text-nk-text-muted tabular-nums">
-                          {count}
-                        </span>
-                      </div>
-                    );
-                  })}
+                  {dist.map((d) => (
+                    <div key={d.star} className="flex items-center gap-2 text-xs">
+                      <span className="w-3 text-right font-medium text-nk-text-muted">
+                        {d.star}
+                      </span>
+                      <Progress
+                        value={d.pct}
+                        className="h-1.5 flex-1 bg-nk-border [&>div]:bg-amber-400"
+                      />
+                      <span className="w-6 text-right text-[11px] text-nk-text-muted tabular-nums">
+                        {d.count}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
 
@@ -1010,6 +966,8 @@ export default function OwnerDashboardPage() {
       {/* Operations & Room Insights Component */}
       <OwnerDashboardInsights
         pendingBookingsCount={dynMetrics?.pendingCount || pending.length}
+        properties={dbProps}
+        invoices={dbInvoices}
       />
     </DashboardShell>
   );

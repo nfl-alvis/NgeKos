@@ -2,16 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { BadgeCheck, Mail, MapPin, Phone } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { properties } from "@/lib/data/properties";
-import { userProfile } from "@/lib/data/userData";
-import { useUserOps } from "@/lib/userOpsStore";
+import { useDbFavorites } from "@/lib/favoritesClient";
 import { useSession } from "@/components/SessionProvider";
 import { useTenantSession } from "@/hooks/useTenantSession";
 import { formatIDR } from "@/lib/utils";
@@ -24,8 +22,9 @@ import ActivityList from "@/components/dashboard/ActivityList";
 export default function DashboardProfilePage() {
   const t = useTranslations("userDash.profile");
   const shellT = useTranslations("userDash");
-  const ops = useUserOps();
+  const locale = useLocale();
   const { user, refresh } = useSession();
+  const favStore = useDbFavorites(Boolean(user));
   const { tenant } = useTenantSession();
 
   const [name, setName] = useState(user?.name || "");
@@ -33,7 +32,10 @@ export default function DashboardProfilePage() {
   const [birthPlace, setBirthPlace] = useState("");
   const [occupation, setOccupation] = useState("");
   const [email, setEmail] = useState(user?.email || "");
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [createdAt, setCreatedAt] = useState<string | null>(null);
   const [bookingCount, setBookingCount] = useState(0);
+  const [reviewCount, setReviewCount] = useState(0);
   const [totalSpent, setTotalSpent] = useState(0);
 
   const [saving, setSaving] = useState(false);
@@ -50,6 +52,8 @@ export default function DashboardProfilePage() {
           if (json.data.birthPlace) setBirthPlace(json.data.birthPlace);
           if (json.data.occupation) setOccupation(json.data.occupation);
           if (json.data.email) setEmail(json.data.email);
+          if (json.data.avatarUrl) setAvatarUrl(json.data.avatarUrl);
+          if (json.data.createdAt) setCreatedAt(json.data.createdAt);
         }
       })
       .catch(() => {});
@@ -59,6 +63,14 @@ export default function DashboardProfilePage() {
       .then((json) => {
         const list = Array.isArray(json?.data) ? json.data : [];
         setBookingCount(list.length);
+      })
+      .catch(() => {});
+
+    fetch("/api/reviews")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        const list = Array.isArray(json?.data) ? json.data : [];
+        setReviewCount(list.length);
       })
       .catch(() => {});
 
@@ -117,9 +129,21 @@ export default function DashboardProfilePage() {
     }
   };
 
-  const favoriteCount = ops.favorites.length;
-  const city =
-    properties.find((p) => p.slug === ops.favorites[0])?.city ?? userProfile.cityId;
+  const favoriteCount = favStore.slugs.length;
+  const city = favStore.items[0]?.city || tenant.propertyCity || "-";
+  const initials = (name || email || "U")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || "")
+    .join("") || "U";
+  const memberSinceLabel = createdAt
+    ? new Date(createdAt).toLocaleDateString(locale === "id" ? "id-ID" : "en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : "-";
 
   return (
     <UserDashboardShell title={shellT("profileTitle")}>
@@ -128,19 +152,25 @@ export default function DashboardProfilePage() {
           {/* identitas */}
           <DashSection title={t("identity")} bodyClass="p-4 sm:p-6">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-              <Image
-                src={`https://picsum.photos/seed/${userProfile.avatarSeed}/128/128`}
-                alt=""
-                width={72}
-                height={72}
-                className="size-18 shrink-0 rounded-full ring-1 ring-foreground/10"
-              />
+              {avatarUrl ? (
+                <Image
+                  src={avatarUrl}
+                  alt=""
+                  width={72}
+                  height={72}
+                  className="size-18 shrink-0 rounded-full object-cover ring-1 ring-foreground/10"
+                />
+              ) : (
+                <div className="flex size-18 shrink-0 items-center justify-center rounded-full bg-nk-accent/15 text-lg font-semibold text-nk-accent ring-1 ring-foreground/10">
+                  {initials}
+                </div>
+              )}
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-2 text-lg font-semibold text-nk-text">
                   {name}
                   <BadgeCheck className="size-4 text-[#2F6B3C]" aria-label={t("verified")} />
                 </p>
-                <p className="text-sm text-nk-text-muted">{t("memberSince")}: 8 Nov 2024</p>
+                <p className="text-sm text-nk-text-muted">{t("memberSince")}: {memberSinceLabel}</p>
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-nk-text-muted">
                   <span className="inline-flex items-center gap-1.5">
                     <Mail className="size-3.5" aria-hidden="true" />
@@ -253,7 +283,7 @@ export default function DashboardProfilePage() {
               {[
                 { k: t("sumBookings"), v: String(bookingCount) },
                 { k: t("sumFavorites"), v: String(favoriteCount) },
-                { k: t("sumReviews"), v: String(ops.reviews.filter((r) => r.mine).length) },
+                { k: t("sumReviews"), v: String(reviewCount) },
                 { k: t("sumSpent"), v: formatIDR(totalSpent) },
               ].map((row) => (
                 <div key={row.k} className="flex items-center justify-between gap-3 py-3">

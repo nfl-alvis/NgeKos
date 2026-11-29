@@ -3,28 +3,34 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { Link, useRouter } from "@/i18n/navigation";
-import { useUserOps } from "@/lib/userOpsStore";
-import type { BookingPayment, BookingPaymentStatus } from "@/lib/data/userData";
 import { formatIDR, cn } from "@/lib/utils";
 import { StatusBadge } from "@/components/StatusBadge";
+
+export type BookingPaymentStatus = "pending" | "paid" | "failed" | "refunding" | "refunded";
+
+export interface BookingPayment {
+  id: string;
+  bookingId: string;
+  propertyName: string;
+  amount: number;
+  status: BookingPaymentStatus;
+  at: string;
+}
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/hooks/use-toast";
 import {
   Calendar,
   CreditCard,
-  Building2,
   Receipt,
   Clock,
   CheckCircle2,
   AlertCircle,
   Copy,
   Check,
-  ExternalLink,
   MessageCircle,
   Search,
   ArrowRight,
   ShieldCheck,
-  Download,
 } from "lucide-react";
 
 type FilterTab = "all" | "pending" | "paid" | "other";
@@ -41,7 +47,6 @@ export default function PaymentList() {
   const t = useTranslations("userDash.payments");
   const locale = useLocale();
   const router = useRouter();
-  const ops = useUserOps();
 
   const [dbPayments, setDbPayments] = useState<BookingPayment[]>([]);
   const [tab, setTab] = useState<FilterTab>("all");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import { useLocale, useTranslations } from "next-intl";
 import { ArrowRight, Check, Heart, KeyRound, Star } from "lucide-react";
@@ -9,19 +9,55 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { bookings } from "@/lib/data/entities";
+import { useSession } from "@/components/SessionProvider";
 import type { Booking, BookingStatus } from "@/lib/data/types";
-import { getPropertyBySlug, properties } from "@/lib/data/properties";
-import { DEMO_USER_NAME, reviewableSlugs, tenantRoomInfo, type UserReview } from "@/lib/data/userData";
-import { saveReview, toggleFavorite, useUserOps } from "@/lib/userOpsStore";
+import { toggleDbFavorite, useDbFavorites } from "@/lib/favoritesClient";
 import { useTenantSession } from "@/hooks/useTenantSession";
 import { cn, formatIDR } from "@/lib/utils";
 import { DashSection } from "@/components/dashboard/DashSection";
 import { getKosImage } from "@/lib/kosImages";
 import { toast } from "@/hooks/use-toast";
 
-/** tanggal jatuh tempo bayar = createdAt + payDeadlineMin (dibaca dari booking) */
-function payDeadline(b: (typeof bookings)[number]) {
+export interface UserPaymentItem {
+  id: string;
+  bookingId: string;
+  propertyName: string;
+  amount: number;
+  status: "pending" | "paid" | "failed" | "refunding" | "refunded";
+  at: string;
+}
+
+export interface UserReviewItem {
+  id: string;
+  propertyId?: string;
+  propertySlug: string;
+  propertyName: string;
+  authorName: string;
+  mine: boolean;
+  rating: number;
+  at: string;
+  editable: boolean;
+  body: string;
+}
+
+interface ReviewablePropertyItem {
+  id: string;
+  slug: string;
+  name: string;
+}
+
+interface ApiRecommendProperty {
+  id: string;
+  slug: string;
+  name: string;
+  city: string;
+  district: string;
+  minPrice: number;
+  rating: number;
+}
+
+/** tanggal jatuh tempo bayar = createdAt + payDeadlineMin */
+function payDeadline(b: Booking) {
   const start = new Date(b.createdAt).getTime();
   return new Date(start + b.payDeadlineMin * 60_000);
 }
@@ -32,7 +68,6 @@ export function ActiveBookingPanel({ compact = false }: { compact?: boolean }) {
   const t = useTranslations("userDash.booking");
   const locale = useLocale();
   const router = useRouter();
-  const ops = useUserOps();
 
   const [items, setItems] = useState<Booking[]>([]);
 
@@ -112,8 +147,8 @@ export function ActiveBookingPanel({ compact = false }: { compact?: boolean }) {
       bodyClass="divide-y divide-nk-border"
     >
       {list.map((b) => {
-        const payment = ops.payments.find((p) => p.bookingId === b.id);
-        const awaitingOwner = b.status === "approved-awaiting-payment" && payment?.status === "paid";
+        const isPaid = b.status === "active";
+        const isAwaitingPayment = b.status === "approved-awaiting-payment";
         const deadline = payDeadline(b);
         const fmt = (d: Date) =>
           d.toLocaleDateString(locale === "id" ? "id-ID" : "en-GB", {
@@ -148,7 +183,7 @@ export function ActiveBookingPanel({ compact = false }: { compact?: boolean }) {
               <div className="rounded-lg border border-nk-border bg-nk-bg p-3">
                 <dt className="text-xs text-nk-text-muted">{t("bookingStatus")}</dt>
                 <dd className="mt-1.5">
-                  <StatusBadge color={b.status === "pending" ? "yellow" : awaitingOwner ? "blue" : "blue"}>
+                  <StatusBadge color={b.status === "pending" ? "yellow" : "blue"}>
                     {b.status === "pending" ? t("statusPendingBooking") : t("statusAwaitOwner")}
                   </StatusBadge>
                 </dd>
@@ -158,10 +193,8 @@ export function ActiveBookingPanel({ compact = false }: { compact?: boolean }) {
                 <dd className="mt-1.5">
                   {b.status === "pending" ? (
                     <StatusBadge color="gray">{t("statusAwaitOwner")}</StatusBadge>
-                  ) : payment?.status === "paid" || b.status === "active" ? (
+                  ) : isPaid ? (
                     <StatusBadge color="green">{t("statusPaid")}</StatusBadge>
-                  ) : payment?.status === "refunding" ? (
-                    <StatusBadge color="red">{t("statusRefunding")}</StatusBadge>
                   ) : (
                     <StatusBadge color="yellow">{t("statusUnpaid")}</StatusBadge>
                   )}
@@ -169,7 +202,7 @@ export function ActiveBookingPanel({ compact = false }: { compact?: boolean }) {
               </div>
             </dl>
 
-            {b.status === "approved-awaiting-payment" && payment?.status !== "paid" && (
+            {isAwaitingPayment && (
               <p className="text-xs text-nk-text-muted">
                 {t("payBefore")}{" "}
                 <span className="font-medium text-[#9C3B32]">
@@ -179,7 +212,7 @@ export function ActiveBookingPanel({ compact = false }: { compact?: boolean }) {
             )}
 
             <div className="flex flex-wrap gap-2">
-              {b.status === "approved-awaiting-payment" && payment?.status !== "paid" && (
+              {isAwaitingPayment && (
                 <button
                   type="button"
                   onClick={() => router.push(`/dashboard/bookings/${b.id}/pay`)}
@@ -216,20 +249,19 @@ export function PaymentsPanel({ limit }: { limit?: number }) {
   const t = useTranslations("userDash.payments");
   const locale = useLocale();
   const router = useRouter();
-  const ops = useUserOps();
-  const [dbPayments, setDbPayments] = useState<typeof ops.payments>([]);
+  const [dbPayments, setDbPayments] = useState<UserPaymentItem[]>([]);
 
   useEffect(() => {
     fetch("/api/invoices")
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         if (json?.data && Array.isArray(json.data) && json.data.length > 0) {
-          const mapped = json.data.map((inv: any) => ({
+          const mapped: UserPaymentItem[] = json.data.map((inv: any) => ({
             id: inv.id,
-            bookingId: inv.code || inv.id,
+            bookingId: inv.agreement?.booking?.code || inv.code || inv.id,
             propertyName: inv.property?.name || inv.propertyName || "Kost",
             amount: Number(inv.amount || inv.amountSnapshot || 0),
-            status: (inv.status === "PAID" ? "paid" : "pending") as "paid" | "pending",
+            status: inv.status === "PAID" ? "paid" : "pending",
             at: typeof inv.dueDate === "string" ? inv.dueDate : new Date().toISOString(),
           }));
           setDbPayments(mapped);
@@ -278,7 +310,7 @@ export function PaymentsPanel({ limit }: { limit?: number }) {
             {p.status === "pending" && (
               <button
                 type="button"
-                onClick={() => router.push(`/dashboard/bookings/${p.bookingId}/pay`)}
+                onClick={() => router.push("/tenant/bills")}
                 className="text-xs font-medium text-nk-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent"
               >
                 {t("payNow")}
@@ -299,33 +331,18 @@ export function PaymentsPanel({ limit }: { limit?: number }) {
 
 export function FavoritesPanel({ limit, full = false }: { limit?: number; full?: boolean }) {
   const t = useTranslations("userDash.favorites");
-  const ops = useUserOps();
+  const favStore = useDbFavorites(true);
 
-  useEffect(() => {
-    fetch("/api/favorites")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (json?.data && Array.isArray(json.data)) {
-          json.data.forEach((item: { slug?: string }) => {
-            if (item.slug && !ops.favorites.includes(item.slug)) {
-              toggleFavorite(item.slug);
-            }
-          });
-        }
-      })
-      .catch(() => {});
-  }, [ops.favorites]);
-
-  const handleRemove = (slug: string) => {
-    toggleFavorite(slug);
-    toast.success("Dihapus dari daftar favorit.");
-    fetch(`/api/favorites/${slug}`, { method: "DELETE" }).catch(() => {});
+  const handleRemove = async (slug: string, id: string) => {
+    try {
+      await toggleDbFavorite(slug, id);
+      toast.success("Dihapus dari daftar favorit.");
+    } catch {
+      toast.error("Gagal memperbarui daftar favorit.");
+    }
   };
 
-  const slugs = limit ? ops.favorites.slice(0, limit) : ops.favorites;
-  const items = slugs
-    .map((s) => getPropertyBySlug(s))
-    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  const items = limit ? favStore.items.slice(0, limit) : favStore.items;
 
   if (items.length === 0) {
     return (
@@ -356,7 +373,7 @@ export function FavoritesPanel({ limit, full = false }: { limit?: number; full?:
           {items.map((p) => (
             <article key={p.slug} className="flex flex-col overflow-hidden rounded-lg border border-nk-border bg-nk-surface">
               <Link href={`/kost/${p.slug}`} className="relative block aspect-[16/9] bg-nk-section">
-                <Image src={getKosImage(p.slug || p.imageSeed, "main")} alt={p.name} fill sizes="(max-width:768px) 100vw, 33vw" className="object-cover" />
+                <Image src={getKosImage(p.slug, "main")} alt={p.name} fill sizes="(max-width:768px) 100vw, 33vw" className="object-cover" />
               </Link>
               <div className="flex flex-1 flex-col gap-1 p-3">
                 <p className="truncate text-sm font-medium text-nk-text">{p.name}</p>
@@ -369,7 +386,7 @@ export function FavoritesPanel({ limit, full = false }: { limit?: number; full?:
                 </p>
                 <button
                   type="button"
-                  onClick={() => handleRemove(p.slug)}
+                  onClick={() => void handleRemove(p.slug, p.id)}
                   className="mt-2 inline-flex items-center justify-center gap-1.5 border border-nk-border px-3 py-1.5 text-xs text-nk-text transition-colors hover:bg-nk-warm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent"
                 >
                   <Heart className="size-3.5 fill-nk-accent text-nk-accent" aria-hidden="true" />
@@ -383,7 +400,7 @@ export function FavoritesPanel({ limit, full = false }: { limit?: number; full?:
         items.map((p) => (
           <div key={p.slug} className="flex items-center gap-3 p-4">
             <Image
-              src={getKosImage(p.slug || p.imageSeed, "main")}
+              src={getKosImage(p.slug, "main")}
               alt=""
               width={44}
               height={44}
@@ -403,7 +420,7 @@ export function FavoritesPanel({ limit, full = false }: { limit?: number; full?:
             </p>
             <button
               type="button"
-              onClick={() => handleRemove(p.slug)}
+              onClick={() => void handleRemove(p.slug, p.id)}
               aria-label={t("remove")}
               className="shrink-0 rounded-md p-1.5 text-nk-text-muted transition-colors hover:bg-nk-warm hover:text-[#9C3B32] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent"
             >
@@ -479,69 +496,104 @@ export function ActiveKostCard() {
 
 export function ReviewsPanel({ limit }: { limit?: number }) {
   const t = useTranslations("userDash.reviews");
-  const locale = useLocale();
-  const ops = useUserOps();
-  const mine = ops.reviews.filter((r) => r.mine);
-  const shown = limit ? mine.slice(0, limit) : mine;
-  const [editing, setEditing] = useState<UserReview | null>(null);
+  const { user } = useSession();
+  const [reviews, setReviews] = useState<UserReviewItem[]>([]);
+  const [reviewableProps, setReviewableProps] = useState<ReviewablePropertyItem[]>([]);
+  const [editing, setEditing] = useState<UserReviewItem | null>(null);
   const [body, setBody] = useState("");
   const [rating, setRating] = useState(5);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    fetch("/api/reviews")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (json?.data && Array.isArray(json.data)) {
-          json.data.forEach((r: any) => {
-            saveReview({
-              id: r.id,
-              propertySlug: r.property?.slug || "",
-              propertyName: r.property?.name || "Kost",
-              authorName: r.author?.fullName || "Saya",
-              mine: true,
-              rating: r.rating,
-              at: typeof r.createdAt === "string" ? r.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10),
-              editable: true,
-              bodyId: r.body,
-              bodyEn: r.body,
-            });
-          });
-        }
-      })
-      .catch(() => {});
-  }, []);
+  const loadReviews = useCallback(async () => {
+    try {
+      const [revRes, bookRes] = await Promise.all([
+        fetch("/api/reviews"),
+        fetch("/api/bookings?as=applicant"),
+      ]);
 
-  const openEdit = (r: UserReview) => {
+      const revJson = revRes.ok ? await revRes.json() : null;
+      const rawRevs = Array.isArray(revJson?.data) ? revJson.data : [];
+      const mappedRevs: UserReviewItem[] = rawRevs.map((r: any) => ({
+        id: r.id,
+        propertyId: r.propertyId || r.property?.id,
+        propertySlug: r.property?.slug || "",
+        propertyName: r.property?.name || "Kost",
+        authorName: r.author?.fullName || user?.name || "Saya",
+        mine: true,
+        rating: Number(r.rating || 5),
+        at: typeof r.createdAt === "string" ? r.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10),
+        editable: true,
+        body: r.body || "",
+      }));
+      setReviews(mappedRevs);
+
+      const bookJson = bookRes.ok ? await bookRes.json() : null;
+      const rawBookings = Array.isArray(bookJson?.data) ? bookJson.data : [];
+      const reviewedPropIds = new Set(mappedRevs.map((rv) => rv.propertyId).filter(Boolean));
+      const eligible = new Map<string, ReviewablePropertyItem>();
+      for (const b of rawBookings) {
+        if (b.status !== "ACTIVE" && b.status !== "COMPLETED") continue;
+        const propId = b.property?.id || b.propertyId;
+        const propSlug = b.property?.slug || "";
+        const propName = b.property?.name || "Kost";
+        if (propId && !reviewedPropIds.has(propId) && !eligible.has(propId)) {
+          eligible.set(propId, { id: propId, slug: propSlug, name: propName });
+        }
+      }
+      setReviewableProps([...eligible.values()]);
+    } catch {
+      // Keep current state cleanly on transient failure
+    }
+  }, [user?.name]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = Promise.resolve().then(() => {
+      if (!cancelled) void loadReviews();
+    });
+    void timer;
+    return () => {
+      cancelled = true;
+    };
+  }, [loadReviews]);
+
+  const shown = limit ? reviews.slice(0, limit) : reviews;
+
+  const openEdit = (r: UserReviewItem) => {
     setEditing(r);
-    setBody(locale === "id" ? r.bodyId : r.bodyEn);
+    setBody(r.body);
     setRating(r.rating);
   };
 
   const commit = async () => {
-    if (!editing) return;
+    if (!editing || saving) return;
     setSaving(true);
     try {
       const isNew = editing.id.startsWith("ur-new-") || !editing.id;
       const url = isNew ? "/api/reviews" : `/api/reviews/${editing.id}`;
       const method = isNew ? "POST" : "PATCH";
-      await fetch(url, {
+      const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           rating,
-          body: body.trim().length >= 10 ? body.trim() : `${body.trim()} (Ulasan properti sangat direkomendasikan)`,
-          propertySlug: editing.propertySlug,
+          body: body.trim(),
+          ...(editing.propertySlug ? { propertySlug: editing.propertySlug } : {}),
+          ...(editing.propertyId ? { propertyId: editing.propertyId } : {}),
         }),
       });
-    } catch {
-      // fallback
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.error?.message || "Gagal menyimpan ulasan.");
+      }
+      await loadReviews();
+      setEditing(null);
+      toast.success(t("saved"));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyimpan ulasan.");
     } finally {
       setSaving(false);
     }
-    saveReview({ ...editing, rating, bodyId: body, bodyEn: body, at: new Date().toISOString().slice(0, 10) });
-    setEditing(null);
-    toast.success(t("saved"));
   };
 
   return (
@@ -554,7 +606,9 @@ export function ReviewsPanel({ limit }: { limit?: number }) {
       }
       bodyClass="divide-y divide-nk-border"
     >
-      {shown.length === 0 && <p className="p-6 text-sm text-nk-text-muted">{t("empty")}</p>}
+      {shown.length === 0 && reviewableProps.length === 0 && (
+        <p className="p-6 text-sm text-nk-text-muted">{t("empty")}</p>
+      )}
       {shown.map((r) => (
         <div key={r.id} className="flex flex-col gap-2 p-4">
           <div className="flex items-start justify-between gap-3">
@@ -582,47 +636,41 @@ export function ReviewsPanel({ limit }: { limit?: number }) {
               <StatusBadge color="gray">{t("closed")}</StatusBadge>
             )}
           </div>
-          <p className="line-clamp-2 text-sm text-nk-text-muted">{locale === "id" ? r.bodyId : r.bodyEn}</p>
+          <p className="line-clamp-2 text-sm text-nk-text-muted">{r.body}</p>
         </div>
       ))}
 
-      {/* kos yang bisa direview tapi belum ada ulasannya */}
-      {reviewableSlugs
-        .filter((slug) => !mine.some((r) => r.propertySlug === slug))
-        .map((slug) => {
-          const p = getPropertyBySlug(slug);
-          if (!p) return null;
-          return (
-            <div key={slug} className="flex items-center gap-3 p-4">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-nk-text">{p.name}</p>
-                <p className="text-xs text-nk-text-muted">{t("writePrompt")}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditing({
-                    id: `ur-new-${slug}`,
-                    propertySlug: slug,
-                    propertyName: p.name,
-                    authorName: DEMO_USER_NAME,
-                    mine: true,
-                    rating: 5,
-                    at: "2026-09-03",
-                    editable: true,
-                    bodyId: "",
-                    bodyEn: "",
-                  });
-                  setBody("");
-                  setRating(5);
-                }}
-                className="shrink-0 bg-nk-accent px-3 py-1.5 text-xs font-medium text-nk-text-inverse transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent"
-              >
-                {t("write")}
-              </button>
-            </div>
-          );
-        })}
+      {/* kos yang sudah pernah disewa aktif/selesai dan belum direview */}
+      {reviewableProps.map((prop) => (
+        <div key={prop.id} className="flex items-center gap-3 p-4">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium text-nk-text">{prop.name}</p>
+            <p className="text-xs text-nk-text-muted">{t("writePrompt")}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEditing({
+                id: `ur-new-${prop.id}`,
+                propertyId: prop.id,
+                propertySlug: prop.slug,
+                propertyName: prop.name,
+                authorName: user?.name || "Saya",
+                mine: true,
+                rating: 5,
+                at: new Date().toISOString().slice(0, 10),
+                editable: true,
+                body: "",
+              });
+              setBody("");
+              setRating(5);
+            }}
+            className="shrink-0 bg-nk-accent px-3 py-1.5 text-xs font-medium text-nk-text-inverse transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent"
+          >
+            {t("write")}
+          </button>
+        </div>
+      ))}
 
       <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent>
@@ -659,12 +707,12 @@ export function ReviewsPanel({ limit }: { limit?: number }) {
           </div>
           <button
             type="button"
-            onClick={commit}
-            disabled={body.trim().length < 8}
+            onClick={() => void commit()}
+            disabled={saving || body.trim().length < 10}
             className="mt-6 inline-flex w-full items-center justify-center gap-2 bg-nk-accent px-5 py-3 text-sm font-medium text-nk-text-inverse transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Check className="size-4" aria-hidden="true" />
-            {t("submit")}
+            {saving ? "..." : t("submit")}
           </button>
         </DialogContent>
       </Dialog>
@@ -676,27 +724,48 @@ export function ReviewsPanel({ limit }: { limit?: number }) {
 
 export function RecommendationsPanel() {
   const t = useTranslations("userDash.recommend");
-  const ops = useUserOps();
-  const bookedSlugs = bookings.map((b) => b.propertySlug);
+  const favStore = useDbFavorites(true);
+  const [catalog, setCatalog] = useState<ApiRecommendProperty[]>([]);
+  const [bookedSlugs, setBookedSlugs] = useState<string[]>([]);
 
-  const items = ops.favorites
-    .map((s) => getPropertyBySlug(s))
-    .filter((p): p is NonNullable<typeof p> => Boolean(p));
-  const city = items[0]?.city ?? "Bandung";
+  useEffect(() => {
+    Promise.allSettled([
+      fetch("/api/properties?limit=12&sort=rating").then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/bookings?as=applicant").then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([propRes, bkRes]) => {
+        if (propRes.status === "fulfilled" && Array.isArray(propRes.value?.data?.items)) {
+          setCatalog(propRes.value.data.items);
+        } else if (propRes.status === "fulfilled" && Array.isArray(propRes.value?.data)) {
+          setCatalog(propRes.value.data);
+        }
+        if (bkRes.status === "fulfilled" && Array.isArray(bkRes.value?.data)) {
+          const slugs = bkRes.value.data
+            .map((b: any) => b.property?.slug)
+            .filter(Boolean);
+          setBookedSlugs(slugs);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
-  const list = recommendFor(city, ops.favorites, bookedSlugs);
+  const targetCity = favStore.items[0]?.city ?? catalog[0]?.city ?? "Malang";
+  const list = catalog
+    .filter((p) => !favStore.slugs.includes(p.slug) && !bookedSlugs.includes(p.slug))
+    .sort((a, b) => Number(b.city === targetCity) - Number(a.city === targetCity) || b.rating - a.rating)
+    .slice(0, 4);
 
   return (
     <DashSection
       title={t("title")}
-      right={<span className="text-xs text-nk-text-muted">{t("forCity", { city })}</span>}
+      right={<span className="text-xs text-nk-text-muted">{t("forCity", { city: targetCity })}</span>}
       bodyClass="divide-y divide-nk-border"
     >
       {list.length === 0 && <p className="p-6 text-sm text-nk-text-muted">{t("empty")}</p>}
       {list.map((p) => (
         <div key={p.slug} className="flex items-center gap-3 p-4">
           <Image
-            src={getKosImage(p.slug || p.imageSeed, "main")}
+            src={getKosImage(p.slug, "main")}
             alt=""
             width={44}
             height={44}
@@ -716,27 +785,17 @@ export function RecommendationsPanel() {
           </p>
           <button
             type="button"
-            onClick={() => toggleFavorite(p.slug)}
+            onClick={() => void toggleDbFavorite(p.slug, p.id)}
             aria-label={t("save")}
             className={cn(
               "shrink-0 rounded-md p-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent",
-              ops.favorites.includes(p.slug) ? "text-nk-accent" : "text-nk-text-muted hover:bg-nk-warm hover:text-nk-accent"
+              favStore.slugs.includes(p.slug) ? "text-nk-accent" : "text-nk-text-muted hover:bg-nk-warm hover:text-nk-accent"
             )}
           >
-            <Heart className={cn("size-4", ops.favorites.includes(p.slug) && "fill-current")} aria-hidden="true" />
+            <Heart className={cn("size-4", favStore.slugs.includes(p.slug) && "fill-current")} aria-hidden="true" />
           </button>
         </div>
       ))}
     </DashSection>
   );
-}
-
-function recommendFor(city: string, favorites: string[], booked: string[]) {
-  return properties
-    .filter((p) => p.verified && p.active && !favorites.includes(p.slug) && !booked.includes(p.slug))
-    .sort(
-      (a, b) =>
-        Number(b.city === city) - Number(a.city === city) || b.rating - a.rating
-    )
-    .slice(0, 4);
 }

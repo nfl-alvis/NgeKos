@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Image from "next/image";
-import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import {
   Heart,
@@ -12,48 +11,28 @@ import {
   Search,
   ArrowRight,
   ExternalLink,
-  Trash2,
   Building2,
 } from "lucide-react";
-import { getPropertyBySlug, properties as staticProperties } from "@/lib/data/properties";
-import type { Property } from "@/lib/data/types";
 import { formatIDR, formatDistance, cn } from "@/lib/utils";
-import { toggleFavorite, useUserOps } from "@/lib/userOpsStore";
+import { toggleDbFavorite, useDbFavorites } from "@/lib/favoritesClient";
 import { getKosImage } from "@/lib/kosImages";
 import { toast } from "@/hooks/use-toast";
 
 export default function FavoriteList() {
-  const t = useTranslations("userDash.favorites");
-  const ops = useUserOps();
+  const favStore = useDbFavorites(true);
   const [search, setSearch] = useState("");
   const [selectedCity, setSelectedCity] = useState<string>("all");
 
-  useEffect(() => {
-    fetch("/api/favorites")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (json?.data && Array.isArray(json.data)) {
-          json.data.forEach((item: { slug?: string }) => {
-            if (item.slug && !ops.favorites.includes(item.slug)) {
-              toggleFavorite(item.slug);
-            }
-          });
-        }
-      })
-      .catch(() => {});
-  }, [ops.favorites]);
-
-  const handleRemove = (slug: string) => {
-    toggleFavorite(slug);
-    toast.success("Kos dihapus dari daftar favorit.");
-    fetch(`/api/favorites/${slug}`, { method: "DELETE" }).catch(() => {});
+  const handleRemove = async (slug: string, id: string) => {
+    try {
+      await toggleDbFavorite(slug, id);
+      toast.success("Kos dihapus dari daftar favorit.");
+    } catch {
+      toast.error("Gagal menghapus dari favorit.");
+    }
   };
 
-  const favoriteProperties = useMemo(() => {
-    return ops.favorites
-      .map((slug) => getPropertyBySlug(slug))
-      .filter((p): p is Property => Boolean(p));
-  }, [ops.favorites]);
+  const favoriteProperties = favStore.items;
 
   const cities = useMemo(() => {
     const set = new Set<string>();
@@ -247,7 +226,7 @@ export default function FavoriteList() {
                 {/* Thumbnail Image */}
                 <div className="relative aspect-[16/10] w-full overflow-hidden bg-nk-section">
                   <Image
-                    src={getKosImage(property.slug || property.imageSeed, "main")}
+                    src={getKosImage(property.slug, "main")}
                     alt={property.name}
                     fill
                     sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
@@ -256,7 +235,7 @@ export default function FavoriteList() {
                   {/* Remove Button */}
                   <button
                     type="button"
-                    onClick={() => handleRemove(property.slug)}
+                    onClick={() => void handleRemove(property.slug, property.id)}
                     title="Hapus dari favorit"
                     className="absolute right-2.5 top-2.5 z-10 flex size-8 items-center justify-center rounded-full bg-white/90 text-red-500 shadow-sm backdrop-blur-xs transition-colors hover:bg-white hover:text-red-600"
                   >

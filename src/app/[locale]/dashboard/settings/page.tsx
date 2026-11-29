@@ -15,8 +15,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { notificationPrefs } from "@/lib/data/userData";
 import UserDashboardShell from "@/components/dashboard/UserDashboardShell";
+
+const NOTIFICATION_PREFS = [
+  { key: "bookingStatus", channelKey: "emailTelegram" },
+  { key: "paymentReminder", channelKey: "emailTelegram" },
+  { key: "newAnnouncements", channelKey: "telegram" },
+  { key: "priceDrops", channelKey: "email" },
+  { key: "tips", channelKey: "email" },
+] as const;
 import { DashSection } from "@/components/dashboard/DashSection";
 import { createClient } from "@/lib/supabase/client";
 import { useSession } from "@/components/SessionProvider";
@@ -193,7 +200,7 @@ export default function DashboardSettingsPage() {
             }
             bodyClass="divide-y divide-nk-border"
           >
-            {notificationPrefs.map((p) => (
+            {NOTIFICATION_PREFS.map((p) => (
               <div key={p.key} className="flex items-center justify-between gap-4 px-4 py-3.5">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-nk-text">{t(`prefs.${p.key}`)}</p>

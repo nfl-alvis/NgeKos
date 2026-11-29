@@ -6,7 +6,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
-import { seedUserReviews } from "@/lib/data/userData";
 
 interface ReviewItem {
   id: string;
@@ -58,19 +57,11 @@ export default function PropertyReviewsSection({
           }
         }
       } catch {
-        // fallback to seed reviews
+        // Ignore network errors cleanly without synthetic review fallback
       }
 
       if (!cancelled) {
-        const seedMatches = seedUserReviews.filter((r) => r.propertySlug === propertySlug);
-        const fallbackList = seedMatches.map((r) => ({
-          id: r.id,
-          authorName: r.authorName,
-          rating: r.rating,
-          body: r.bodyId,
-          createdAt: `${r.at}T10:00:00Z`,
-        }));
-        setReviews(fallbackList);
+        setReviews([]);
         setLoading(false);
       }
     }

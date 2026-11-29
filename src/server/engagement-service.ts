@@ -16,19 +16,64 @@ export async function listFavorites(profile: Profile) {
     include: {
       property: {
         select: {
-          id: true, slug: true, name: true, city: true, district: true,
-          minMonthlyPrice: true, averageRating: true, reviewCount: true,
+          id: true,
+          slug: true,
+          name: true,
+          city: true,
+          district: true,
+          gender: true,
+          distanceToCampusM: true,
+          minMonthlyPrice: true,
+          averageRating: true,
+          reviewCount: true,
           images: { where: { isCover: true }, take: 1, select: { storagePath: true } },
+          roomTypes: {
+            where: { deletedAt: null },
+            select: {
+              id: true,
+              name: true,
+              pricePerMonth: true,
+              sizeM2: true,
+              units: {
+                where: { deletedAt: null },
+                select: { status: true },
+              },
+            },
+          },
         },
       },
     },
   });
-  return rows.map(({ property, createdAt }) => ({
-    ...property,
-    minPrice: Number(property.minMonthlyPrice),
-    rating: Number(property.averageRating),
-    createdAt,
-  }));
+  return rows.map(({ property, createdAt }) => {
+    const roomTypes = (property.roomTypes ?? []).map((rt) => {
+      const units = rt.units ?? [];
+      const total = units.length;
+      const available = units.filter((u) => u.status === "AVAILABLE").length;
+      return {
+        id: rt.id,
+        name: rt.name,
+        pricePerMonth: Number(rt.pricePerMonth),
+        sizeM2: rt.sizeM2 ? Number(rt.sizeM2) : 12,
+        total,
+        available,
+      };
+    });
+    return {
+      id: property.id,
+      slug: property.slug,
+      name: property.name,
+      city: property.city,
+      district: property.district,
+      gender: (property.gender ?? "mixed").toLowerCase(),
+      distanceToCampusM: property.distanceToCampusM ?? 0,
+      minPrice: Number(property.minMonthlyPrice ?? 0),
+      rating: Number(property.averageRating ?? 0),
+      reviewCount: property.reviewCount ?? 0,
+      images: property.images ?? [],
+      roomTypes,
+      createdAt,
+    };
+  });
 }
 
 export async function addFavorite(profile: Profile, propertyIdOrSlug: string) {
@@ -75,7 +120,18 @@ export async function listReviews(profile: Profile | null, propertyId?: string) 
       ? { property: { ownerId: profile.id }, status: "PUBLISHED", deletedAt: null }
       : { authorId: profile.id, deletedAt: null },
     orderBy: { createdAt: "desc" },
-    select: { id: true, propertyId: true, agreementId: true, rating: true, body: true, status: true, createdAt: true, updatedAt: true, author: { select: { id: true, fullName: true, avatarUrl: true } } },
+    select: {
+      id: true,
+      propertyId: true,
+      agreementId: true,
+      rating: true,
+      body: true,
+      status: true,
+      createdAt: true,
+      updatedAt: true,
+      property: { select: { id: true, slug: true, name: true } },
+      author: { select: { id: true, fullName: true, avatarUrl: true } },
+    },
   });
 }
 

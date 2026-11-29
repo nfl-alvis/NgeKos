@@ -8,10 +8,9 @@ import { StatusBadge } from "@/components/StatusBadge";
 import FacilityIcon from "@/components/FacilityIcon";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { getPropertyBySlug } from "@/lib/data/properties";
 import { FACILITY_META } from "@/lib/data/facilities";
-import type { AdminReviewEntry } from "@/lib/data/types";
-import { ageInDays, formatReviewDate } from "@/lib/adminReviewStore";
+import type { AdminReviewEntry, Facility } from "@/lib/data/types";
+import { ageInDays, formatReviewDate } from "@/lib/reviewDates";
 import { formatDistance, formatIDR } from "@/lib/utils";
 import { getKosImage } from "@/lib/kosImages";
 
@@ -31,8 +30,7 @@ function resolvePropertyCover(entry: AdminReviewEntry): string {
 /**
  * Modal detail verifikasi - dipakai halaman antrian (mode "review", lengkap
  * dengan aksi approve/reject + alasan wajib) dan riwayat (mode "detail",
- * baca-saja + hasil keputusan). Sumber data: entri antrian/riwayat +
- * snapshot properti asli (properties.ts) agar admin menilai dari data penuh.
+ * baca-saja + hasil keputusan). Sumber data 100% dari entri API database.
  */
 export default function VerificationDetailDialog({
   entry,
@@ -54,43 +52,42 @@ export default function VerificationDetailDialog({
   const [reasonError, setReasonError] = useState(false);
   const [approveConfirm, setApproveConfirm] = useState(false);
 
-  const staticProperty = entry ? getPropertyBySlug(entry.propertySlug) : undefined;
   const waiting = entry ? ageInDays(entry.submittedAt) : 0;
 
-  const displayAddress = staticProperty?.address || entry?.address;
-  const rawGender = (staticProperty?.gender || entry?.gender || "").toLowerCase();
+  const displayAddress = entry?.address;
+  const rawGender = (entry?.gender || "").toLowerCase();
   const genderKey =
     rawGender === "male" || rawGender === "female" || rawGender === "mixed"
       ? GENDER_KEYS[rawGender]
       : null;
-  const displayPrice = staticProperty?.minPrice ?? entry?.minPrice;
-  const displayDistance = staticProperty?.distanceToCampusM ?? entry?.distanceToCampusM;
-  const displayRoomsSummary = staticProperty
-    ? staticProperty.roomTypes.map((r) => `${r.name} (${r.available}/${r.total})`).join(" · ")
-    : entry?.roomTypes?.length
-      ? entry.roomTypes
-          .map((r) =>
-            typeof r.total === "number"
-              ? `${r.name} (${r.total})`
-              : `${r.name} (${formatIDR(r.pricePerMonth)})`,
-          )
-          .join(" · ")
-      : undefined;
+  const displayPrice = entry?.minPrice;
+  const displayDistance = entry?.distanceToCampusM;
+  const displayRoomsSummary = entry?.roomTypes?.length
+    ? entry.roomTypes
+        .map((r) =>
+          typeof r.total === "number"
+            ? `${r.name} (${r.total})`
+            : `${r.name} (${formatIDR(r.pricePerMonth)})`,
+        )
+        .join(" · ")
+    : undefined;
   const displayDeposit =
-    staticProperty?.depositInfo ??
-    (entry?.depositAmount != null && entry.depositAmount > 0
+    entry?.depositAmount != null && entry.depositAmount > 0
       ? formatIDR(entry.depositAmount)
-      : undefined);
+      : undefined;
+  const facilities = (entry?.facilities ?? []).filter(
+    (k): k is Facility => Boolean(FACILITY_META[k as Facility]),
+  );
   const canViewListing =
     Boolean(entry?.propertySlug) &&
-    (Boolean(staticProperty?.verified) || entry?.isVerified || entry?.decision === "approved");
+    (Boolean(entry?.isVerified) || entry?.decision === "approved");
   const hasPropertyDetails = Boolean(
     displayAddress ||
       genderKey ||
       (displayPrice && displayPrice > 0) ||
       displayRoomsSummary ||
       displayDeposit ||
-      staticProperty?.facilities.length,
+      facilities.length,
   );
 
   return (
@@ -201,13 +198,13 @@ export default function VerificationDetailDialog({
                     </>
                   )}
                 </dl>
-                {staticProperty?.facilities.length ? (
+                {facilities.length ? (
                   <>
                     <p className="mt-4 text-xs font-medium text-nk-text-muted">
                       {t("facilities")}
                     </p>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {staticProperty.facilities.map((f) => (
+                      {facilities.map((f) => (
                         <span
                           key={f}
                           className="inline-flex items-center gap-1.5 rounded-md border border-nk-border bg-nk-surface px-2 py-1 text-xs text-nk-text"

@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import type { SessionUser } from "@/lib/data/entities";
+import { resetFavoritesCache } from "@/lib/favoritesClient";
 import { createClient } from "@/lib/supabase/client";
 
 type ApiProfile = {
@@ -75,6 +76,7 @@ async function fetchCurrentProfile(): Promise<SessionUser | null> {
   if (response.status === 401) {
     currentUser = null;
     isReady = true;
+    resetFavoritesCache();
     emitChange();
     return null;
   }
@@ -116,6 +118,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({ email, password, ...(role ? { role } : {}) }),
     });
     await readJson(response);
+    resetFavoritesCache();
     const profile = await fetchCurrentProfile();
     if (!profile) throw new Error("Sesi tidak dapat dibuat");
     return profile;
@@ -140,6 +143,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await fetch("/api/auth/logout", { method: "POST" });
     currentUser = null;
     isReady = true;
+    resetFavoritesCache();
     emitChange();
   }, []);
 

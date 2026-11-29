@@ -45,7 +45,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { toast } from "@/hooks/use-toast";
-import { formatReviewDate, useAdminReviewData } from "@/lib/adminReviewStore";
+import { formatReviewDate } from "@/lib/reviewDates";
 import type { AdminReviewEntry } from "@/lib/data/types";
 import { getKosImage } from "@/lib/kosImages";
 import { cn, formatIDR } from "@/lib/utils";
@@ -85,6 +85,7 @@ interface VerificationApiRow {
       total?: number | null;
     }>;
     images?: Array<{ url?: string | null }>;
+    facilities?: Array<{ facility?: { key?: string | null } | null; key?: string | null }>;
   } | null;
 }
 
@@ -147,6 +148,11 @@ function mapApiRow(row: VerificationApiRow, nowMs: number): QueueRow {
     images: Array.isArray(p?.images)
       ? p.images.map((img) => img.url || "").filter(Boolean)
       : [],
+    facilities: Array.isArray(p?.facilities)
+      ? p.facilities
+          .map((f) => f.facility?.key || f.key || "")
+          .filter(Boolean)
+      : [],
     ownerName: p?.owner?.fullName || p?.owner?.email || "Owner",
     ownerEmail: p?.owner?.email || "—",
     ownerJoinedAt: toIsoString(p?.owner?.createdAt),
@@ -171,7 +177,6 @@ export default function AdminVerificationPage() {
   const locale = useLocale();
   const { user, login } = useSession();
   const adminName = user?.name || "Admin";
-  const { history: sessionHistory } = useAdminReviewData();
 
   const [queue, setQueue] = useState<QueueRow[]>([]);
   const [apiHistory, setApiHistory] = useState<QueueRow[]>([]);
@@ -255,16 +260,13 @@ export default function AdminVerificationPage() {
     };
   }, []);
 
-  const combinedHistory = useMemo(() => {
-    const out: AdminReviewEntry[] = [...apiHistory];
-    const seen = new Set(apiHistory.map((h) => h.id));
-    for (const s of sessionHistory) {
-      if (!seen.has(s.id)) out.push(s);
-    }
-    return out.sort((a, b) =>
-      (b.decidedAt || b.submittedAt).localeCompare(a.decidedAt || a.submittedAt),
-    );
-  }, [apiHistory, sessionHistory]);
+  const combinedHistory = useMemo(
+    () =>
+      [...apiHistory].sort((a, b) =>
+        (b.decidedAt || b.submittedAt).localeCompare(a.decidedAt || a.submittedAt),
+      ),
+    [apiHistory],
+  );
 
   const todayPrefix = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const decidedToday = useMemo(

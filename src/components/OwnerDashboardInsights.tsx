@@ -6,7 +6,6 @@ import {
   ArrowUpRight,
   CalendarClock,
   ChevronDown,
-  CreditCard,
   MessageSquare,
   Wrench,
 } from "lucide-react";
@@ -26,23 +25,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Link } from "@/i18n/navigation";
 import {
-  conversations,
-  getOwnerProperties,
-  invoices,
-  ownerBookings,
-  roomUnits,
-} from "@/lib/data/entities";
+  summarizeOwnerRoomStatuses,
+  type OwnerPropertyRoomLike,
+} from "@/lib/owner-dashboard-metrics";
 import { formatIDR } from "@/lib/utils";
 
-const ROOM_STATUSES = ["terisi", "kosong", "dipesan", "maintenance"] as const;
-type RoomStatus = (typeof ROOM_STATUSES)[number];
-
-const STATUS_LABEL_KEYS: Record<RoomStatus, "occupied" | "available" | "reserved" | "repair"> = {
-  terisi: "occupied",
-  kosong: "available",
-  dipesan: "reserved",
-  maintenance: "repair",
-};
+const ROOM_STATUS_KEYS = ["occupied", "available", "reserved", "repair"] as const;
 
 const STATUS_CHART_TOKENS: Record<"occupied" | "available" | "reserved" | "repair", string> = {
   occupied: "#2F6B3C",
@@ -51,43 +39,80 @@ const STATUS_CHART_TOKENS: Record<"occupied" | "available" | "reserved" | "repai
   repair: "#DC2626",
 };
 
+interface InsightProperty extends OwnerPropertyRoomLike {
+  id: string;
+  slug: string;
+  name: string;
+  city: string;
+  status?: string;
+}
+
 export default function OwnerDashboardInsights({
   pendingBookingsCount,
+  properties: initialProperties,
+  invoices: initialInvoices,
 }: {
   pendingBookingsCount?: number;
+  properties?: InsightProperty[];
+  invoices?: any[];
 } = {}) {
   const t = useTranslations("owner.insights");
   const locale = useLocale();
   const isEn = locale === "en";
-  const properties = getOwnerProperties();
-  const [unpaidInvoices, setUnpaidInvoices] = useState<any[]>([]);
+  const [fetchedProperties, setFetchedProperties] = useState<InsightProperty[]>([]);
+  const [fetchedInvoices, setFetchedInvoices] = useState<any[]>([]);
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
 
   useEffect(() => {
-    fetch("/api/invoices")
+    if (!initialProperties) {
+      fetch("/api/properties?mine=true")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json) => {
+          if (Array.isArray(json?.data)) setFetchedProperties(json.data);
+        })
+        .catch(() => {});
+    }
+
+    if (!initialInvoices) {
+      fetch("/api/invoices")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json) => {
+          if (Array.isArray(json?.data)) setFetchedInvoices(json.data);
+        })
+        .catch(() => {});
+    }
+
+    fetch("/api/conversations")
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
-        if (json?.data && Array.isArray(json.data)) {
-          const mapped = json.data
-            .filter((i: any) => i.status === "UNPAID" || i.status === "belum-lunas")
-            .map((i: any) => ({
-              id: i.code || i.id,
-              tenantName: i.tenant?.fullName || i.tenantName || "Penyewa",
-              period: i.period || "Periode Berjalan",
-              amount: Number(i.amountSnapshot || i.amount || 0),
-              dueDate: typeof i.dueDate === "string" ? i.dueDate.slice(0, 10) : "",
-            }));
-          setUnpaidInvoices(mapped);
+        if (Array.isArray(json?.data)) {
+          const unread = json.data.reduce(
+            (sum: number, c: any) => sum + Number(c.unreadCount || c.unread || 0),
+            0
+          );
+          setUnreadMessagesCount(unread);
         }
       })
       .catch(() => {});
-  }, []);
+  }, [initialProperties, initialInvoices]);
 
-  const unpaid = unpaidInvoices;
+  const properties = initialProperties ?? fetchedProperties;
+  const rawInvoices = initialInvoices ?? fetchedInvoices;
+  const unpaid = rawInvoices
+    .filter((i: any) => i.status !== "PAID" && i.status !== "CANCELLED")
+    .map((i: any) => ({
+      id: i.code || i.id,
+      tenantName: i.tenant?.fullName || i.tenantName || "Penyewa",
+      period: i.notes || i.period || "Periode Berjalan",
+      amount: Number(i.amountSnapshot || i.amount || 0),
+      dueDate: typeof i.dueDate === "string" ? i.dueDate.slice(0, 10) : "",
+    }));
 
-  const pendingCount =
-    pendingBookingsCount !== undefined
-      ? pendingBookingsCount
-      : 0;
+  const pendingCount = pendingBookingsCount ?? 0;
+  const maintenanceCount = properties.reduce(
+    (sum, p) => sum + summarizeOwnerRoomStatuses(p).repair,
+    0
+  );
 
   const actions = [
     {
@@ -99,16 +124,14 @@ export default function OwnerDashboardInsights({
     },
     {
       label: "messages",
-      count: conversations.reduce((sum, conversation) => sum + conversation.unread, 0),
+      count: unreadMessagesCount,
       href: "/owner/messages",
       icon: MessageSquare,
       iconColor: "bg-blue-100 text-blue-700",
     },
     {
       label: "maintenance",
-      count: properties
-        .flatMap((property) => roomUnits[property.slug] ?? [])
-        .filter((room) => room.status === "maintenance").length,
+      count: maintenanceCount,
       href: "/owner/properties",
       icon: Wrench,
       iconColor: "bg-rose-100 text-rose-700",
@@ -116,7 +139,9 @@ export default function OwnerDashboardInsights({
   ] as const;
 
   const [selectedSlug, setSelectedSlug] = useState(properties[0]?.slug ?? "");
-  const selected = properties.find((property) => property.slug === selectedSlug) ?? properties[0];
+  const effectiveSelected =
+    properties.find((property) => property.slug === selectedSlug) ?? properties[0];
+  const selected = effectiveSelected;
 
   const roomConfig = {
     occupied: { label: t("occupied"), color: STATUS_CHART_TOKENS.occupied },
@@ -125,12 +150,12 @@ export default function OwnerDashboardInsights({
     repair: { label: t("repair"), color: STATUS_CHART_TOKENS.repair },
   } satisfies ChartConfig;
 
-  const selectedRooms = selected ? roomUnits[selected.slug] ?? [] : [];
-  const selectedTotal = selectedRooms.length;
-  const selectedFilled = selectedRooms.filter((room) => room.status === "terisi").length;
-  const selectedCounts = ROOM_STATUSES.map((status) => ({
-    key: STATUS_LABEL_KEYS[status],
-    count: selectedRooms.filter((room) => room.status === status).length,
+  const roomSummary = summarizeOwnerRoomStatuses(selected);
+  const selectedTotal = roomSummary.total;
+  const selectedFilled = roomSummary.occupied;
+  const selectedCounts = ROOM_STATUS_KEYS.map((key) => ({
+    key,
+    count: roomSummary[key],
   }));
   const pieData = selectedCounts
     .filter((c) => c.count > 0)
@@ -228,7 +253,12 @@ export default function OwnerDashboardInsights({
                     {selected.name}
                   </Link>
                   <p className="text-xs text-nk-text-muted">
-                    {selected.city} · {t(selected.verificationStatus)}
+                    {selected.city} ·{" "}
+                    {selected.status === "VERIFIED"
+                      ? t("verified")
+                      : selected.status === "REJECTED"
+                        ? t("rejected")
+                        : t("pending")}
                   </p>
                 </div>
                 {selectedTotal > 0 && (

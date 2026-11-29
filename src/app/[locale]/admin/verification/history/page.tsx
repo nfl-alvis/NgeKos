@@ -34,7 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { AdminReviewEntry } from "@/lib/data/types";
-import { formatReviewDate, useAdminReviewData } from "@/lib/adminReviewStore";
+import { formatReviewDate } from "@/lib/reviewDates";
 import { getKosImage } from "@/lib/kosImages";
 import { formatIDR } from "@/lib/utils";
 
@@ -73,6 +73,7 @@ interface VerificationApiRow {
       total?: number | null;
     }>;
     images?: Array<{ url?: string | null }>;
+    facilities?: Array<{ facility?: { key?: string | null } | null; key?: string | null }>;
   } | null;
 }
 
@@ -158,6 +159,11 @@ function mapApiRow(row: VerificationApiRow): AdminReviewEntry {
     images: Array.isArray(p?.images)
       ? p.images.map((img) => img.url || "").filter(Boolean)
       : [],
+    facilities: Array.isArray(p?.facilities)
+      ? p.facilities
+          .map((f) => f.facility?.key || f.key || "")
+          .filter(Boolean)
+      : [],
     ownerName: p?.owner?.fullName || (p?.owner?.email ?? "Owner"),
     ownerEmail: p?.owner?.email || "—",
     ownerJoinedAt: toIsoDate(p?.owner?.createdAt),
@@ -217,7 +223,6 @@ function downloadHistoryCsv(rows: AdminReviewEntry[]) {
 export default function AdminVerificationHistoryPage() {
   const t = useTranslations("admin.history");
   const locale = useLocale();
-  const { history: localHistory } = useAdminReviewData();
 
   const [apiHistory, setApiHistory] = useState<AdminReviewEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -269,18 +274,13 @@ export default function AdminVerificationHistoryPage() {
     };
   }, []);
 
-  const history = useMemo(() => {
-    const combined = [...apiHistory];
-    const seen = new Set(apiHistory.map((h) => h.id));
-    for (const item of localHistory) {
-      if (!seen.has(item.id)) {
-        combined.push(item);
-      }
-    }
-    return combined.sort((a, b) =>
-      (b.decidedAt || b.submittedAt).localeCompare(a.decidedAt || a.submittedAt),
-    );
-  }, [apiHistory, localHistory]);
+  const history = useMemo(
+    () =>
+      [...apiHistory].sort((a, b) =>
+        (b.decidedAt || b.submittedAt).localeCompare(a.decidedAt || a.submittedAt),
+      ),
+    [apiHistory],
+  );
 
   const approvedCount = useMemo(
     () => history.filter((h) => h.decision === "approved").length,

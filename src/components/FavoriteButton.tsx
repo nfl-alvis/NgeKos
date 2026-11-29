@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Heart } from "lucide-react";
 import { useSession } from "@/components/SessionProvider";
-import { toggleFavorite as toggleStoreFavorite, useUserOps } from "@/lib/userOpsStore";
+import { refreshFavorites, toggleDbFavorite, useDbFavorites } from "@/lib/favoritesClient";
 import { cn } from "@/lib/utils";
 import SeekerAuthModal from "@/components/SeekerAuthModal";
 import { toast } from "@/hooks/use-toast";
@@ -24,8 +24,8 @@ export default function FavoriteButton({
   size = "md",
 }: FavoriteButtonProps) {
   const { user } = useSession();
-  const ops = useUserOps();
-  const isFav = ops.favorites.includes(propertySlug);
+  const favStore = useDbFavorites(Boolean(user));
+  const isFav = Boolean(user) && favStore.slugs.includes(propertySlug);
   const [authOpen, setAuthOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -41,30 +41,12 @@ export default function FavoriteButton({
     if (loading) return;
     setLoading(true);
 
-    const willFavorite = !isFav;
-    // Optimistic store update
-    toggleStoreFavorite(propertySlug);
-
     try {
-      const targetId = propertyId || propertySlug;
-      if (willFavorite) {
-        const res = await fetch("/api/favorites", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ propertyId: targetId }),
-        });
-        if (!res.ok) throw new Error();
-        toast.success("Kos ditambahkan ke favorit.");
-      } else {
-        const res = await fetch(`/api/favorites/${targetId}`, {
-          method: "DELETE",
-        });
-        if (!res.ok && res.status !== 204) throw new Error();
-        toast.success("Kos dihapus dari favorit.");
-      }
+      const added = await toggleDbFavorite(propertySlug, propertyId);
+      toast.success(
+        added ? "Kos ditambahkan ke favorit." : "Kos dihapus dari favorit."
+      );
     } catch {
-      // Revert if network failed
-      toggleStoreFavorite(propertySlug);
       toast.error("Gagal memperbarui daftar favorit.");
     } finally {
       setLoading(false);
@@ -108,7 +90,9 @@ export default function FavoriteButton({
       <SeekerAuthModal
         open={authOpen}
         onOpenChange={setAuthOpen}
-        onSuccess={() => setAuthOpen(false)}
+        onSuccess={() => {
+          void refreshFavorites(true);
+        }}
       />
     </>
   );

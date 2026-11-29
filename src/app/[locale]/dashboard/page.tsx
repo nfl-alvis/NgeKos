@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { ArrowRight, CalendarCheck, CreditCard, Heart, Star } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { useSession } from "@/components/SessionProvider";
-import { bookings } from "@/lib/data/entities";
-import { useUserOps } from "@/lib/userOpsStore";
-import { useUserActivity } from "@/lib/userActivityStore";
+import { useDbFavorites } from "@/lib/favoritesClient";
+import { buildDashboardActivities } from "@/lib/dashboardActivity";
 import {
   ActiveBookingPanel,
   ActiveKostCard,
@@ -21,45 +20,66 @@ import UserDashboardShell from "@/components/dashboard/UserDashboardShell";
 
 /**
  * Dashboard user biasa - "aktivitas saya mencari dan mendapatkan kos".
- * Booking aktif & status pembayaran = bagian terpenting; saat user sudah
- * jadi penyewa, kartu Kos Aktif mengarah ke /tenant/dashboard (kedua
- * dashboard hidup berbarengan, tidak dipindahkan).
+ * Seluruh statistik, status pembayaran, favorit, ulasan, dan aktivitas berasal
+ * langsung dari API database PostgreSQL.
  */
 export default function UserDashboardPage() {
   const t = useTranslations("userDash");
   const locale = useLocale();
   const { user } = useSession();
-  const ops = useUserOps();
-  const activity = useUserActivity();
+  const favStore = useDbFavorites(Boolean(user));
 
   const firstName = (user?.name ?? "Pengguna").split(" ")[0];
-  const [totalBookings, setTotalBookings] = useState(bookings.length);
-  const [openBookings, setOpenBookings] = useState(
-    bookings.filter((b) => b.status === "pending" || b.status === "approved-awaiting-payment").length
-  );
+  const [rawBookings, setRawBookings] = useState<any[]>([]);
+  const [rawInvoices, setRawInvoices] = useState<any[]>([]);
+  const [rawReviews, setRawReviews] = useState<any[]>([]);
 
   useEffect(() => {
-    fetch("/api/bookings")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        const raw = Array.isArray(json?.data)
-          ? json.data
-          : Array.isArray(json?.data?.items)
-          ? json.data.items
-          : null;
-        if (raw) {
-          setTotalBookings(raw.length);
-          const open = raw.filter((b: any) =>
-            ["PENDING", "APPROVED_AWAITING_PAYMENT"].includes(b.status)
-          ).length;
-          setOpenBookings(open);
+    Promise.allSettled([
+      fetch("/api/bookings").then((res) => (res.ok ? res.json() : null)),
+      fetch("/api/invoices").then((res) => (res.ok ? res.json() : null)),
+      fetch("/api/reviews").then((res) => (res.ok ? res.json() : null)),
+    ])
+      .then(([bkRes, invRes, revRes]) => {
+        if (bkRes.status === "fulfilled" && bkRes.value) {
+          const bkData = Array.isArray(bkRes.value?.data)
+            ? bkRes.value.data
+            : Array.isArray(bkRes.value?.data?.items)
+              ? bkRes.value.data.items
+              : [];
+          setRawBookings(bkData);
+        }
+        if (invRes.status === "fulfilled" && Array.isArray(invRes.value?.data)) {
+          setRawInvoices(invRes.value.data);
+        }
+        if (revRes.status === "fulfilled" && Array.isArray(revRes.value?.data)) {
+          setRawReviews(revRes.value.data);
         }
       })
       .catch(() => {});
   }, []);
 
-  const pendingPay = ops.payments.filter((p) => p.status === "pending").length;
+  const totalBookings = rawBookings.length;
+  const openBookings = rawBookings.filter((b: any) =>
+    ["PENDING", "APPROVED_AWAITING_PAYMENT"].includes(b.status)
+  ).length;
+
+  const pendingPay = rawInvoices.filter(
+    (inv: any) => inv.status !== "PAID" && inv.status !== "CANCELLED"
+  ).length;
+  const reviewCount = rawReviews.length;
   const hasAnyBooking = totalBookings > 0;
+
+  const activities = useMemo(
+    () =>
+      buildDashboardActivities({
+        bookings: rawBookings,
+        invoices: rawInvoices,
+        favorites: favStore.items.map((f) => ({ slug: f.slug, name: f.name })),
+        reviews: rawReviews,
+      }),
+    [rawBookings, rawInvoices, favStore.items, rawReviews]
+  );
 
   const stats = [
     {
@@ -74,7 +94,7 @@ export default function UserDashboardPage() {
     {
       key: "favorites",
       icon: Heart,
-      value: String(ops.favorites.length),
+      value: String(favStore.slugs.length),
       sub: t("statFavoritesSub"),
       tint: "bg-[#FBF3DC]",
       iconTint: "bg-[#F3E3B8] text-[#8A6A1F]",
@@ -95,7 +115,7 @@ export default function UserDashboardPage() {
     {
       key: "reviews",
       icon: Star,
-      value: String(ops.reviews.filter((r) => r.mine).length),
+      value: String(reviewCount),
       sub: t("statReviewsSub"),
       tint: "bg-[#F3EDE6]",
       iconTint: "bg-nk-accent-subtle text-nk-accent",
@@ -105,7 +125,7 @@ export default function UserDashboardPage() {
 
   return (
     <UserDashboardShell title={t("title")} greeting={t("welcome", { name: firstName })}>
-      {/* ringkasan aktivitas - selalu tampil */}
+      {/* ringkasan aktivitas */}
       <div className="mb-10 grid grid-cols-2 gap-4 xl:grid-cols-4">
         {stats.map((s) => (
           <Link
@@ -145,9 +165,7 @@ export default function UserDashboardPage() {
             <FavoritesPanel limit={3} />
             <ReviewsPanel limit={2} />
           </div>
-          {!hasAnyBooking && (
-            <RecommendationsPanel />
-          )}
+          {!hasAnyBooking && <RecommendationsPanel />}
         </div>
 
         {/* kolom kanan: aktivitas + rekomendasi */}
@@ -155,10 +173,10 @@ export default function UserDashboardPage() {
           <section className="flex flex-col gap-1 overflow-hidden rounded-xl ring-1 ring-foreground/10 bg-nk-section">
             <div className="flex items-center justify-between px-4 pb-1 pt-3">
               <h2 className="text-sm font-semibold text-nk-text">{t("activity.title")}</h2>
-              <span className="text-xs text-nk-text-muted tabular-nums">{activity.length}</span>
+              <span className="text-xs text-nk-text-muted tabular-nums">{activities.length}</span>
             </div>
             <div className="flex-1 rounded-lg bg-nk-surface px-4 ring-1 ring-foreground/10">
-              <ActivityList limit={6} />
+              <ActivityList limit={6} items={activities} />
             </div>
           </section>
 
@@ -169,7 +187,7 @@ export default function UserDashboardPage() {
             <h2 className="px-4 pb-1 pt-3 text-sm font-semibold text-nk-text">{t("explore.title")}</h2>
             <div className="flex flex-1 flex-col gap-3 rounded-lg bg-nk-surface p-4 ring-1 ring-foreground/10">
               <p className="text-sm text-nk-text-muted">
-                {t("explore.body", { count: ops.reviews.filter((r) => r.mine).length })}
+                {t("explore.body", { count: reviewCount })}
               </p>
               <Link
                 href="/kost"
@@ -185,8 +203,8 @@ export default function UserDashboardPage() {
 
       <p className="mt-8 text-xs text-nk-text-muted">
         {locale === "id"
-          ? "Semua angka mengikuti status transaksi pada sesi ini."
-          : "All figures follow the transaction status in this session."}
+          ? "Semua angka mengikuti data transaksi terbaru di akun Anda."
+          : "All figures reflect live transaction records in your account."}
       </p>
     </UserDashboardShell>
   );

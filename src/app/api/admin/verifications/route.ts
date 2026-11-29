@@ -2,7 +2,6 @@ import { requireUser } from "@/server/auth";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { successResponse, withApi } from "@/server/http";
-import { getLocalPendingProperties } from "@/server/property-service";
 
 export const maxDuration = 60;
 
@@ -93,72 +92,41 @@ export const GET = withApi(async (request: Request) => {
   }
 
   // 2. Fetch verifications (pending or history)
-  try {
-    const rows = await prisma.propertyVerification.findMany({
-      where: isHistory ? { decision: { not: null } } : { decision: null },
-      orderBy: isHistory ? { decidedAt: "desc" } : { submittedAt: "desc" },
-      take: isHistory ? 250 : undefined,
-      include: {
-        decidedBy: { select: { id: true, fullName: true, email: true } },
-        property: {
-          include: {
-            owner: { select: { id: true, fullName: true, email: true, createdAt: true } },
-            images: true,
-            roomTypes: { where: { deletedAt: null } },
-          },
+  const rows = await prisma.propertyVerification.findMany({
+    where: isHistory ? { decision: { not: null } } : { decision: null },
+    orderBy: isHistory ? { decidedAt: "desc" } : { submittedAt: "desc" },
+    take: isHistory ? 250 : undefined,
+    include: {
+      decidedBy: { select: { id: true, fullName: true, email: true } },
+      property: {
+        include: {
+          owner: { select: { id: true, fullName: true, email: true, createdAt: true } },
+          images: true,
+          facilities: { include: { facility: { select: { key: true } } } },
+          roomTypes: { where: { deletedAt: null } },
         },
       },
-    });
+    },
+  });
 
-    const mapped = rows.map((row) => ({
-      ...row,
-      property: {
-        ...row.property,
-        minMonthlyPrice: Number(row.property.minMonthlyPrice),
-        depositAmount: row.property.depositAmount === null ? null : Number(row.property.depositAmount),
-        averageRating: Number(row.property.averageRating),
-        images: row.property.images.map((img) => ({
-          ...img,
-          url: resolveImageUrl(img.storagePath),
-        })),
-        roomTypes: row.property.roomTypes.map((room) => ({
-          ...room,
-          pricePerMonth: Number(room.pricePerMonth),
-          sizeM2: room.sizeM2 === null ? null : Number(room.sizeM2),
-        })),
-      },
-    }));
+  const mapped = rows.map((row) => ({
+    ...row,
+    property: {
+      ...row.property,
+      minMonthlyPrice: Number(row.property.minMonthlyPrice),
+      depositAmount: row.property.depositAmount === null ? null : Number(row.property.depositAmount),
+      averageRating: Number(row.property.averageRating),
+      images: row.property.images.map((img) => ({
+        ...img,
+        url: resolveImageUrl(img.storagePath),
+      })),
+      roomTypes: row.property.roomTypes.map((room) => ({
+        ...room,
+        pricePerMonth: Number(room.pricePerMonth),
+        sizeM2: room.sizeM2 === null ? null : Number(room.sizeM2),
+      })),
+    },
+  }));
 
-    return successResponse(mapped);
-  } catch {
-    if (isHistory) {
-      return successResponse([]);
-    }
-    // Fallback store
-    const localPending = (await getLocalPendingProperties()) as Array<
-      Record<string, unknown> & {
-        id: string;
-        ownerId?: string;
-        owner?: unknown;
-        images?: unknown[];
-        roomTypes?: unknown[];
-      }
-    >;
-    const fallbackRows = localPending.map((p) => ({
-      id: `verif-${p.id}`,
-      propertyId: p.id,
-      submittedAt: new Date().toISOString(),
-      decidedAt: null,
-      decision: null,
-      rejectionReason: null,
-      evidence: null,
-      property: {
-        ...p,
-        owner: p.owner || { id: p.ownerId, fullName: "Pemilik", email: "-" },
-        images: p.images || [],
-        roomTypes: p.roomTypes || [],
-      },
-    }));
-    return successResponse(fallbackRows);
-  }
+  return successResponse(mapped);
 });

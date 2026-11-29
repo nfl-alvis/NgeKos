@@ -33,57 +33,53 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatReviewDate } from "@/lib/adminReviewStore";
-import { faqGroups, policyDocs } from "@/lib/data/adminData";
+import { formatReviewDate } from "@/lib/reviewDates";
+import { Link } from "@/i18n/navigation";
 import { cn } from "@/lib/utils";
 
 interface CitySummary {
   name: string;
+  slug: string;
   propertyCount: number;
   roomCount: number;
   status: "tayang" | "disembunyikan";
 }
 
-interface ApiAdminProperty {
-  city?: string | null;
-  status?: string;
-  deletedAt?: string | null;
-  totalRooms?: number;
+interface ContentFaqGroup {
+  key: string;
+  itemCount: number;
+  updatedAt: string | null;
 }
 
-async function fetchCitiesSnapshot(): Promise<
-  { kind: "ok"; cities: CitySummary[] } | { kind: "auth" | "server" }
+interface ContentPolicyDoc {
+  slug: string;
+  href: string;
+  status: "tayang" | "disembunyikan";
+}
+
+interface ContentSnapshot {
+  cities: CitySummary[];
+  faqGroups: ContentFaqGroup[];
+  policyDocs: ContentPolicyDoc[];
+}
+
+async function fetchContentSnapshot(): Promise<
+  { kind: "ok"; snapshot: ContentSnapshot } | { kind: "auth" | "server" }
 > {
   try {
-    const res = await fetch("/api/admin/properties", { cache: "no-store" });
+    const res = await fetch("/api/admin/content", { cache: "no-store" });
     if (res.status === 401 || res.status === 403) return { kind: "auth" };
     if (!res.ok) return { kind: "server" };
 
-    const json = (await res.json()) as { data?: ApiAdminProperty[] };
-    const raw = Array.isArray(json.data) ? json.data : [];
-    const byCity = new Map<string, { propertyCount: number; roomCount: number }>();
-
-    for (const p of raw) {
-      if (p.deletedAt || p.status !== "VERIFIED") continue;
-      const cityName = p.city?.trim();
-      if (!cityName) continue;
-      const prev = byCity.get(cityName) ?? { propertyCount: 0, roomCount: 0 };
-      byCity.set(cityName, {
-        propertyCount: prev.propertyCount + 1,
-        roomCount: prev.roomCount + Number(p.totalRooms || 0),
-      });
-    }
-
-    const cities: CitySummary[] = [...byCity.entries()]
-      .sort((a, b) => b[1].propertyCount - a[1].propertyCount)
-      .map(([name, counts]) => ({
-        name,
-        propertyCount: counts.propertyCount,
-        roomCount: counts.roomCount,
-        status: "tayang",
-      }));
-
-    return { kind: "ok", cities };
+    const json = (await res.json()) as { data?: ContentSnapshot };
+    return {
+      kind: "ok",
+      snapshot: {
+        cities: Array.isArray(json.data?.cities) ? json.data.cities : [],
+        faqGroups: Array.isArray(json.data?.faqGroups) ? json.data.faqGroups : [],
+        policyDocs: Array.isArray(json.data?.policyDocs) ? json.data.policyDocs : [],
+      },
+    };
   } catch {
     return { kind: "server" };
   }
@@ -180,21 +176,29 @@ export default function AdminContentPage() {
   const { show } = useAdminToast();
 
   const [cities, setCities] = useState<CitySummary[]>([]);
+  const [faqGroups, setFaqGroups] = useState<ContentFaqGroup[]>([]);
+  const [policyDocs, setPolicyDocs] = useState<ContentPolicyDoc[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [authError, setAuthError] = useState<"auth" | "server" | null>(null);
 
   const applyOutcome = useCallback(
     (
       outcome:
-        | { kind: "ok"; cities: CitySummary[] }
+        | { kind: "ok"; snapshot: ContentSnapshot }
         | { kind: "auth" | "server" },
     ) => {
       if (outcome.kind === "ok") {
         setAuthError(null);
-        setCities(outcome.cities);
+        setCities(outcome.snapshot.cities);
+        setFaqGroups(outcome.snapshot.faqGroups);
+        setPolicyDocs(outcome.snapshot.policyDocs);
       } else {
         setAuthError(outcome.kind);
-        if (outcome.kind === "auth") setCities([]);
+        if (outcome.kind === "auth") {
+          setCities([]);
+          setFaqGroups([]);
+          setPolicyDocs([]);
+        }
       }
       setIsLoading(false);
     },
@@ -204,13 +208,13 @@ export default function AdminContentPage() {
   const reloadContent = useCallback(async () => {
     setIsLoading(true);
     setAuthError(null);
-    const outcome = await fetchCitiesSnapshot();
+    const outcome = await fetchContentSnapshot();
     applyOutcome(outcome);
   }, [applyOutcome]);
 
   useEffect(() => {
     let active = true;
-    fetchCitiesSnapshot().then((outcome) => {
+    fetchContentSnapshot().then((outcome) => {
       if (active) applyOutcome(outcome);
     });
     return () => {
@@ -225,19 +229,34 @@ export default function AdminContentPage() {
     return { shownCities, totalProperties, totalRooms };
   }, [cities]);
 
-  const toggleCityStatus = (cityName: string) => {
+  const toggleCityStatus = async (cityName: string) => {
+    const current = cities.find((c) => c.name === cityName);
+    if (!current) return;
+    const nextActive = current.status !== "tayang";
+    const nextStatus = nextActive ? "tayang" : "disembunyikan";
+
     setCities((prev) =>
-      prev.map((c) => {
-        if (c.name !== cityName) return c;
-        const nextStatus = c.status === "tayang" ? "disembunyikan" : "tayang";
-        show(
-          nextStatus === "tayang"
-            ? t("cityToggledShown", { city: c.name })
-            : t("cityToggledHidden", { city: c.name }),
-        );
-        return { ...c, status: nextStatus };
-      }),
+      prev.map((c) => (c.name === cityName ? { ...c, status: nextStatus } : c)),
     );
+
+    try {
+      const res = await fetch("/api/admin/content", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ city: cityName, active: nextActive }),
+      });
+      if (!res.ok) throw new Error("update_failed");
+      show(
+        nextActive
+          ? t("cityToggledShown", { city: cityName })
+          : t("cityToggledHidden", { city: cityName }),
+      );
+    } catch {
+      setCities((prev) =>
+        prev.map((c) => (c.name === cityName ? { ...c, status: current.status } : c)),
+      );
+      show(ts("updateError"), "error");
+    }
   };
 
   if (isLoading) {
@@ -429,28 +448,40 @@ export default function AdminContentPage() {
             icon={HelpCircle}
           >
             <div className="divide-y divide-nk-border">
-              {faqGroups.map((g) => (
-                <div
-                  key={g.key}
-                  className="flex items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-[#FAF7F2]/80"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span
-                      className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#EAD9D1] bg-[#FDF8F6] text-[#C2633B]"
-                      aria-hidden="true"
-                    >
-                      <HelpCircle className="size-4" />
-                    </span>
-                    <p className="truncate text-sm font-medium text-nk-text">
-                      {t(`faqGroup.${g.key}`)}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-3 text-xs text-nk-text-muted tabular-nums">
-                    <span>{t("faqCount", { count: g.itemCount })}</span>
-                    <span>{formatReviewDate(g.updatedAt, locale)}</span>
-                  </div>
+              {faqGroups.length === 0 ? (
+                <div className="px-5 py-6 text-xs text-nk-text-muted">
+                  {t("faqSubtitle")}
                 </div>
-              ))}
+              ) : (
+                faqGroups.map((g) => (
+                  <div
+                    key={g.key}
+                    className="flex items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-[#FAF7F2]/80"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#EAD9D1] bg-[#FDF8F6] text-[#C2633B]"
+                        aria-hidden="true"
+                      >
+                        <HelpCircle className="size-4" />
+                      </span>
+                      <p className="truncate text-sm font-medium text-nk-text">
+                        {g.key === "booking"
+                          ? t("faqGroup.groupBooking")
+                          : g.key === "payment"
+                            ? t("faqGroup.groupPayment")
+                            : g.key === "owner"
+                              ? t("faqGroup.groupOwner")
+                              : g.key}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3 text-xs text-nk-text-muted tabular-nums">
+                      <span>{t("faqCount", { count: g.itemCount })}</span>
+                      {g.updatedAt && <span>{formatReviewDate(g.updatedAt, locale)}</span>}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
             <div className="border-t border-nk-border bg-[#FAF8F4]/60 px-5 py-3.5">
               <Button variant="outline" size="sm" href="/faq">
@@ -468,8 +499,9 @@ export default function AdminContentPage() {
           >
             <div className="divide-y divide-nk-border">
               {policyDocs.map((d) => (
-                <div
+                <Link
                   key={d.slug}
+                  href={d.href}
                   className="flex items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-[#FAF7F2]/80"
                 >
                   <div className="flex min-w-0 items-center gap-3">
@@ -483,17 +515,11 @@ export default function AdminContentPage() {
                       <p className="truncate text-sm font-medium text-nk-text">
                         {t(`policyName.${d.slug}`)}
                       </p>
-                      <p className="text-xs text-nk-text-muted tabular-nums">
-                        {d.version} · {formatReviewDate(d.updatedAt, locale)}
-                      </p>
+                      <p className="text-xs text-nk-text-muted">{d.href}</p>
                     </div>
                   </div>
-                  <StatusBadge
-                    color={d.status === "tayang" ? "green" : "yellow"}
-                  >
-                    {d.status === "tayang" ? t("stTayang") : t("stDraft")}
-                  </StatusBadge>
-                </div>
+                  <StatusBadge color="green">{t("stTayang")}</StatusBadge>
+                </Link>
               ))}
             </div>
             <div className="border-t border-nk-border bg-[#FAF8F4]/60 px-5 py-3.5">

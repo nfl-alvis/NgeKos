@@ -2,7 +2,6 @@ import { requireUser } from "@/server/auth";
 import { parseJson, successResponse, withApi, ApiError } from "@/server/http";
 import { prisma } from "@/lib/prisma";
 import { sendTelegramMessage } from "@/server/telegram-service";
-import { conversations as mockConversations } from "@/lib/data/entities";
 import { z } from "zod";
 
 const createConversationSchema = z.object({

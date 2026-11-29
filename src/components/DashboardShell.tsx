@@ -80,7 +80,6 @@ import { Separator } from "@/components/ui/separator";
 import Logo from "@/components/Logo";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { useSession } from "@/components/SessionProvider";
-import { notifications } from "@/lib/data/entities";
 import type { NotificationItem } from "@/lib/data/types";
 import { cn } from "@/lib/utils";
 

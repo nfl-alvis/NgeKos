@@ -247,6 +247,7 @@ export interface AdminReviewEntry {
   distanceToCampusM?: number | null;
   isVerified?: boolean;
   images?: string[];
+  facilities?: string[];
   ownerName: string;
   ownerEmail: string;
   ownerJoinedAt: string;
