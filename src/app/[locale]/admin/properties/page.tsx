@@ -250,7 +250,10 @@ function PropertyMenuItems({
 
       {!isDeleted && (
         <DropdownMenuItem asChild>
-          <Link href="/admin/rooms" className="flex items-center gap-2">
+          <Link
+            href={`/admin/rooms?property=${encodeURIComponent(item.slug)}`}
+            className="flex items-center gap-2"
+          >
             <DoorOpen className="size-4" aria-hidden="true" />
             {t("actRooms")}
           </Link>
