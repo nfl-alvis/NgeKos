@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
-import { Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import type { Booking, BookingStatus } from "@/lib/data/types";
 import { formatIDR } from "@/lib/utils";
@@ -82,6 +82,15 @@ function statusBadge(b: Booking, tr: Record<string, string>) {
     case "active":
       if (b.checkedOutAt) {
         return <StatusBadge color="gray">Selesai Check-out</StatusBadge>;
+      }
+      if (b.terminationStatus === "REQUESTED") {
+        return (
+          <StatusBadge color="yellow">
+            {b.terminationRequestedBy === "TENANT"
+              ? "Minta Berhenti Sewa"
+              : "Menunggu Setuju Berhenti"}
+          </StatusBadge>
+        );
       }
       if (b.checkOutRequestedAt) {
         return <StatusBadge color="yellow">Pengajuan Check-out</StatusBadge>;
@@ -233,6 +242,29 @@ export default function OwnerBookingsPage() {
   const [roomStatusAfterCheckout, setRoomStatusAfterCheckout] = useState<"AVAILABLE" | "MAINTENANCE">("AVAILABLE");
   const [isSubmittingCheckout, setIsSubmittingCheckout] = useState(false);
 
+  const [terminationTarget, setTerminationTarget] = useState<Booking | null>(null);
+  const [terminationReasonInput, setTerminationReasonInput] = useState("");
+  const [terminationDamageInput, setTerminationDamageInput] = useState("");
+  const [isSubmittingTermination, setIsSubmittingTermination] = useState(false);
+
+  const [termRejectTarget, setTermRejectTarget] = useState<Booking | null>(null);
+  const [termRejectReason, setTermRejectReason] = useState("");
+
+  const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+
+  const pendingAttentionBookings = useMemo(
+    () =>
+      bookingsList.filter(
+        (b) =>
+          b.status === "active" &&
+          !b.checkedOutAt &&
+          ((b.terminationStatus === "REQUESTED" && b.terminationRequestedBy === "TENANT") ||
+            Boolean(b.checkOutRequestedAt))
+      ),
+    [bookingsList]
+  );
+
   const handleOwnerCheckIn = async (b: Booking) => {
     setActionLoading(b.id);
     try {
@@ -317,13 +349,20 @@ export default function OwnerBookingsPage() {
     }
   };
 
-  const handleConfirmTermination = async (bookingId: string, action: "APPROVE" | "REJECT") => {
+  const handleConfirmTermination = async (
+    bookingId: string,
+    action: "APPROVE" | "REJECT",
+    rejectionReason?: string
+  ) => {
     setActionLoading(bookingId);
     try {
       const res = await fetch(`/api/bookings/${bookingId}/terminate-confirm`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({
+          action,
+          ...(rejectionReason?.trim() ? { rejectionReason: rejectionReason.trim() } : {}),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -335,7 +374,77 @@ export default function OwnerBookingsPage() {
           : "Permohonan penghentian sewa ditolak."
       );
       setDetail(null);
+      setTermRejectTarget(null);
+      setTermRejectReason("");
       fetchBookings();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Terjadi kesalahan");
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleOwnerRequestTermination = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!terminationTarget) return;
+    if (terminationReasonInput.trim().length < 5) {
+      toast.error("Alasan berhenti sewa minimal 5 karakter.");
+      return;
+    }
+    setIsSubmittingTermination(true);
+    try {
+      const parsedDamage = terminationDamageInput ? Number(terminationDamageInput) : 0;
+      const res = await fetch(`/api/bookings/${terminationTarget.id}/terminate-request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reason: terminationReasonInput.trim(),
+          damageDeduction: Number.isFinite(parsedDamage) && parsedDamage > 0 ? parsedDamage : 0,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error?.message || data?.message || "Gagal mengajukan penghentian sewa");
+      }
+      toast.success("Permohonan berhenti sewa dikirim ke penyewa. Menunggu konfirmasi penyewa.");
+      setTerminationTarget(null);
+      setTerminationReasonInput("");
+      setTerminationDamageInput("");
+      fetchBookings();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Terjadi kesalahan");
+    } finally {
+      setIsSubmittingTermination(false);
+    }
+  };
+
+  const handleOwnerCancelBooking = async () => {
+    if (!cancelTarget) return;
+    setActionLoading(cancelTarget.id);
+    try {
+      const res = await fetch(`/api/bookings/${cancelTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "CANCELLED",
+          ...(cancelReason.trim() ? { note: cancelReason.trim() } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error?.message || data?.message || "Gagal membatalkan booking");
+      }
+      setBookingsList((prev) =>
+        prev.map((b) =>
+          b.id === cancelTarget.id
+            ? { ...b, status: "cancelled", statusNote: cancelReason.trim() || b.statusNote }
+            : b
+        )
+      );
+      toast.success(`Booking ${cancelTarget.code || cancelTarget.id} telah dibatalkan.`);
+      setCancelTarget(null);
+      setCancelReason("");
+      setDetail(null);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Terjadi kesalahan");
     } finally {
@@ -351,6 +460,36 @@ export default function OwnerBookingsPage() {
         <h1 className="text-2xl font-medium tracking-tight text-nk-text">{t("title")}</h1>
         {isLoading && <Loader2 className="size-4 animate-spin text-nk-text-muted" />}
       </div>
+
+      {pendingAttentionBookings.length > 0 && (
+        <div
+          role="status"
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-950"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">
+                {pendingAttentionBookings.length} permohonan pembatalan sewa / check-out dari penyewa menunggu tinjauan Anda
+              </p>
+              <p className="mt-0.5 text-amber-900/80">
+                {pendingAttentionBookings
+                  .slice(0, 2)
+                  .map((b) => `${b.applicantName} (#${b.code || b.id})`)
+                  .join(" · ")}
+                {pendingAttentionBookings.length > 2 ? ` dan ${pendingAttentionBookings.length - 2} lainnya` : ""}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDetail(pendingAttentionBookings[0])}
+            className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-950"
+          >
+            Tinjau Sekarang
+          </button>
+        </div>
+      )}
 
       {/* tab filter */}
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
@@ -665,6 +804,26 @@ export default function OwnerBookingsPage() {
                       Inspeksi & Selesai Check-Out
                     </button>
                   )}
+
+                  {detail.status === "active" &&
+                    !detail.checkedOutAt &&
+                    !detail.checkOutRequestedAt &&
+                    (!detail.terminationStatus ||
+                      detail.terminationStatus === "NONE" ||
+                      detail.terminationStatus === "REJECTED") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetail(null);
+                          setTerminationTarget(detail);
+                          setTerminationReasonInput("");
+                          setTerminationDamageInput("");
+                        }}
+                        className="flex w-full items-center justify-center gap-2 rounded-lg border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
+                      >
+                        Ajukan Berhenti Sewa Dini
+                      </button>
+                    )}
                 </div>
 
                 {/* Mutual Termination Status Card */}
@@ -695,7 +854,10 @@ export default function OwnerBookingsPage() {
                           <button
                             type="button"
                             disabled={actionLoading === detail.id}
-                            onClick={() => handleConfirmTermination(detail.id, "REJECT")}
+                            onClick={() => {
+                              setTermRejectTarget(detail);
+                              setTermRejectReason("");
+                            }}
                             className="px-3 py-1.5 border border-neutral-300 bg-white font-semibold rounded-md hover:bg-neutral-50 disabled:opacity-50"
                           >
                             Tolak
@@ -708,10 +870,32 @@ export default function OwnerBookingsPage() {
                           Permohonan Berhenti Sewa Menunggu Persetujuan Penyewa
                         </div>
                         <p className="text-neutral-600 mt-1">Alasan: {detail.terminationReason}</p>
+                        <p className="text-neutral-700 font-medium mt-1">
+                          Estimasi refund ke Penyewa:{" "}
+                          <span className="font-bold text-emerald-700">
+                            {formatIDR(detail.terminationRefundAmount || 0)}
+                          </span>
+                        </p>
                       </div>
                     )}
                   </div>
                 )}
+              </div>
+            )}
+
+            {detail.status === "approved-awaiting-payment" && (
+              <div className="mt-5 border-t border-nk-border pt-4">
+                <button
+                  type="button"
+                  disabled={actionLoading === detail.id}
+                  onClick={() => {
+                    setCancelTarget(detail);
+                    setCancelReason("");
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#EBC4C0] bg-[#FAEAE8]/60 px-4 py-2.5 text-xs font-semibold text-[#9C3B32] hover:bg-[#FAEAE8] transition disabled:opacity-50"
+                >
+                  Batalkan Booking (Belum Dibayar)
+                </button>
               </div>
             )}
           </>
@@ -835,6 +1019,158 @@ export default function OwnerBookingsPage() {
           </>
         )}
       </DialogContent>
+      </Dialog>
+
+      {/* modal owner ajukan berhenti sewa dini */}
+      <Dialog open={terminationTarget !== null} onOpenChange={(o) => !o && setTerminationTarget(null)}>
+        <DialogContent className="max-w-md">
+          {terminationTarget && (
+            <>
+              <h2 className="pr-8 text-lg font-medium text-nk-text">Ajukan Berhenti Sewa Dini</h2>
+              <p className="mt-1 text-xs text-nk-text-muted">
+                {terminationTarget.applicantName} · {terminationTarget.propertyName} ({terminationTarget.roomNumber})
+              </p>
+              <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                Sistem otomatis menghitung refund prorata sisa sewa + uang jaminan untuk disetujui bersama oleh penyewa.
+              </p>
+              <form onSubmit={handleOwnerRequestTermination} className="mt-4 space-y-4">
+                <div>
+                  <label htmlFor="owner-term-reason" className="mb-1 block text-xs font-medium text-nk-text">
+                    Alasan Penghentian Sewa *
+                  </label>
+                  <textarea
+                    id="owner-term-reason"
+                    rows={3}
+                    required
+                    minLength={5}
+                    value={terminationReasonInput}
+                    onChange={(e) => setTerminationReasonInput(e.target.value)}
+                    placeholder="Contoh: Perbaikan struktur darurat kamar atau kesepakatan pengosongan unit."
+                    className="w-full rounded-md border border-nk-border bg-nk-surface px-3 py-2 text-xs text-nk-text focus:outline-none focus:ring-1 focus:ring-nk-accent"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="owner-term-damage" className="mb-1 block text-xs font-medium text-nk-text">
+                    Potongan Kerusakan dari Deposit (Opsional, Rp)
+                  </label>
+                  <input
+                    id="owner-term-damage"
+                    type="number"
+                    min="0"
+                    value={terminationDamageInput}
+                    onChange={(e) => setTerminationDamageInput(e.target.value)}
+                    placeholder="0"
+                    className="w-full rounded-md border border-nk-border bg-nk-surface px-3 py-1.5 text-xs text-nk-text focus:outline-none focus:ring-1 focus:ring-nk-accent"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={isSubmittingTermination}
+                    onClick={() => setTerminationTarget(null)}
+                    className="rounded-md border border-nk-border px-3 py-1.5 text-xs font-medium text-nk-text hover:bg-nk-warm"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingTermination || terminationReasonInput.trim().length < 5}
+                    className="flex items-center gap-1.5 rounded-md bg-[#9C3B32] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                  >
+                    {isSubmittingTermination && <Loader2 className="size-3 animate-spin" />}
+                    Kirim Permohonan ke Penyewa
+                  </button>
+                </div>
+              </form>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* modal tolak permohonan berhenti sewa */}
+      <Dialog open={termRejectTarget !== null} onOpenChange={(o) => !o && setTermRejectTarget(null)}>
+        <DialogContent className="max-w-sm">
+          {termRejectTarget && (
+            <>
+              <h2 className="pr-8 text-lg font-medium text-nk-text">Tolak Berhenti Sewa Dini</h2>
+              <p className="mt-1 text-xs text-nk-text-muted">
+                {termRejectTarget.applicantName} · #{termRejectTarget.code || termRejectTarget.id}
+              </p>
+              <label htmlFor="term-reject-reason" className="mt-4 block text-xs font-medium text-nk-text">
+                Alasan Penolakan (Opsional)
+              </label>
+              <textarea
+                id="term-reject-reason"
+                rows={3}
+                value={termRejectReason}
+                onChange={(e) => setTermRejectReason(e.target.value)}
+                placeholder="Contoh: Sesuai kesepakatan kontrak, pemberitahuan minimal 14 hari sebelumnya."
+                className="mt-1.5 w-full resize-none rounded-lg border border-nk-border bg-nk-surface px-3 py-2 text-xs text-nk-text outline-none focus:border-nk-accent"
+              />
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTermRejectTarget(null)}
+                  className="rounded-md border border-nk-border px-3 py-1.5 text-xs font-medium text-nk-text hover:bg-nk-warm"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={actionLoading === termRejectTarget.id}
+                  onClick={() => handleConfirmTermination(termRejectTarget.id, "REJECT", termRejectReason)}
+                  className="flex items-center gap-1.5 rounded-md bg-[#9C3B32] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  {actionLoading === termRejectTarget.id && <Loader2 className="size-3 animate-spin" />}
+                  Konfirmasi Tolak
+                </button>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* modal batalkan booking sebelum bayar */}
+      <Dialog open={cancelTarget !== null} onOpenChange={(o) => !o && setCancelTarget(null)}>
+        <DialogContent className="max-w-sm">
+          {cancelTarget && (
+            <>
+              <h2 className="pr-8 text-lg font-medium text-nk-text">Batalkan Booking Belum Dibayar</h2>
+              <p className="mt-1 text-xs text-nk-text-muted">
+                {cancelTarget.applicantName} · {cancelTarget.propertyName} ({cancelTarget.roomNumber})
+              </p>
+              <label htmlFor="owner-cancel-reason" className="mt-4 block text-xs font-medium text-nk-text">
+                Alasan Pembatalan (Opsional)
+              </label>
+              <textarea
+                id="owner-cancel-reason"
+                rows={3}
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="Contoh: Batas waktu pembayaran telah lewat / kamar dialihkan."
+                className="mt-1.5 w-full resize-none rounded-lg border border-nk-border bg-nk-surface px-3 py-2 text-xs text-nk-text outline-none focus:border-nk-accent"
+              />
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCancelTarget(null)}
+                  className="rounded-md border border-nk-border px-3 py-1.5 text-xs font-medium text-nk-text hover:bg-nk-warm"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={actionLoading === cancelTarget.id}
+                  onClick={handleOwnerCancelBooking}
+                  className="flex items-center gap-1.5 rounded-md bg-[#9C3B32] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  {actionLoading === cancelTarget.id && <Loader2 className="size-3 animate-spin" />}
+                  Ya, Batalkan Booking
+                </button>
+              </div>
+            </>
+          )}
+        </DialogContent>
       </Dialog>
     </DashboardShell>
   );

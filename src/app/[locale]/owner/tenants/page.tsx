@@ -12,19 +12,25 @@ import type { Tenant } from "@/lib/data/types";
 import { formatIDR } from "@/lib/utils";
 import { getLeaseExpirationInfo } from "@/server/lease-extension-policy";
 
+interface OwnerTenantRow extends Tenant {
+  terminationStatus?: string | null;
+  terminationRequestedBy?: string | null;
+  terminationReason?: string | null;
+}
+
 export default function OwnerTenantsPage() {
   const t = useTranslations("owner.tenants");
   const ti = useTranslations("owner.invoices");
   const router = useRouter();
 
   const [propsList, setPropsList] = useState<Array<{ slug: string; name: string }>>([]);
-  const [tenantsList, setTenantsList] = useState<Tenant[]>([]);
+  const [tenantsList, setTenantsList] = useState<OwnerTenantRow[]>([]);
   const [allInvoices, setAllInvoices] = useState<any[]>([]);
   const [allBookings, setAllBookings] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [filter, setFilter] = useState<string>("all");
   const [leaseFilter, setLeaseFilter] = useState<"all" | "h30" | "h7">("all");
-  const [detail, setDetail] = useState<Tenant | null>(null);
+  const [detail, setDetail] = useState<OwnerTenantRow | null>(null);
 
   useEffect(() => {
     setIsLoading(true);
@@ -49,7 +55,7 @@ export default function OwnerTenantsPage() {
         if (bookRes.status === "fulfilled" && bookRes.value?.data && Array.isArray(bookRes.value.data)) {
           setAllBookings(bookRes.value.data);
           const active = bookRes.value.data.filter((b: any) => b.status === "ACTIVE");
-          const mapped: Tenant[] = active.map((b: any) => {
+          const mapped: OwnerTenantRow[] = active.map((b: any) => {
             const applicantEmail = b.applicant?.email || "";
             const tenantInvs = rawInvoices.filter(
               (i: any) =>
@@ -89,6 +95,9 @@ export default function OwnerTenantsPage() {
               checkedInAt: b.checkedInAt || null,
               checkOutRequestedAt: b.checkOutRequestedAt || null,
               checkedOutAt: b.checkedOutAt || null,
+              terminationStatus: b.terminationStatus || "NONE",
+              terminationRequestedBy: b.terminationRequestedBy || null,
+              terminationReason: b.terminationReason || null,
             };
           });
           setTenantsList(mapped);
@@ -328,6 +337,10 @@ export default function OwnerTenantsPage() {
                   <TableCell className="px-4 py-3">
                     {tn.checkedOutAt ? (
                       <StatusBadge color="gray">Selesai Out</StatusBadge>
+                    ) : tn.terminationStatus === "REQUESTED" ? (
+                      <StatusBadge color="yellow">
+                        {tn.terminationRequestedBy === "TENANT" ? "Minta Berhenti" : "Tunggu Berhenti"}
+                      </StatusBadge>
                     ) : tn.checkOutRequestedAt ? (
                       <StatusBadge color="yellow">Pengajuan Out</StatusBadge>
                     ) : tn.checkedInAt ? (
@@ -489,6 +502,12 @@ export default function OwnerTenantsPage() {
                 <span className="text-nk-text-muted">Kedatangan:</span>
                 {detail.checkedOutAt ? (
                   <span className="font-medium text-nk-text-muted">Sudah Check-out</span>
+                ) : detail.terminationStatus === "REQUESTED" ? (
+                  <span className="font-medium text-amber-700">
+                    {detail.terminationRequestedBy === "TENANT"
+                      ? "Penyewa Mengajukan Berhenti Sewa Dini"
+                      : "Menunggu Persetujuan Berhenti Sewa Penyewa"}
+                  </span>
                 ) : detail.checkOutRequestedAt ? (
                   <span className="font-medium text-amber-700">Pengajuan Check-out Diproses</span>
                 ) : detail.checkedInAt ? (
@@ -497,6 +516,11 @@ export default function OwnerTenantsPage() {
                   <span className="font-medium text-blue-700">Belum Check-in</span>
                 )}
               </div>
+              {detail.terminationStatus === "REQUESTED" && detail.terminationReason && (
+                <p className="border-t border-nk-border pt-1.5 text-nk-text-muted">
+                  Alasan berhenti sewa: {detail.terminationReason}
+                </p>
+              )}
             </div>
 
             {detail.bookingId && !detail.checkedInAt && (

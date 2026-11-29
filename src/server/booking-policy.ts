@@ -2,6 +2,7 @@ import type { BookingStatus, UserRole } from "@prisma/client";
 
 const ownerTransitions: Partial<Record<BookingStatus, readonly BookingStatus[]>> = {
   PENDING: ["APPROVED_AWAITING_PAYMENT", "REJECTED"],
+  APPROVED_AWAITING_PAYMENT: ["CANCELLED"],
 };
 
 const seekerTransitions: Partial<Record<BookingStatus, readonly BookingStatus[]>> = {

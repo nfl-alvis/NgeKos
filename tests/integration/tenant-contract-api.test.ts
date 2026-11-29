@@ -342,4 +342,95 @@ describe("Tenant Contract & Booking API Invariants (Tahap 2.3)", () => {
       code: "FORBIDDEN",
     });
   });
+
+  it("10. Owner cancels an unpaid APPROVED_AWAITING_PAYMENT booking and notifies applicant", async () => {
+    h.mockBooking.findFirst.mockResolvedValueOnce({
+      id: "b-await",
+      code: "BK-20260901-AW",
+      applicantId: TENANT_A.id,
+      status: "APPROVED_AWAITING_PAYMENT",
+      propertyId: "p-1",
+      roomUnitId: "ru-1",
+      property: { ownerId: OWNER_PROFILE.id, name: "Kost Damai" },
+    });
+    h.mockRoomUnit.updateMany.mockResolvedValueOnce({ count: 1 });
+    h.mockBooking.update.mockResolvedValueOnce({
+      id: "b-await",
+      code: "BK-20260901-AW",
+      status: "CANCELLED",
+      monthlyPriceSnapshot: new Prisma.Decimal(1500000),
+      depositSnapshot: null,
+      property: { id: "p-1", slug: "kost-damai", name: "Kost Damai", city: "Bandung", ownerId: OWNER_PROFILE.id, owner: OWNER_PROFILE },
+      roomType: { id: "rt-1", name: "Room A", sizeM2: 12 },
+      roomUnit: { id: "ru-1", number: "101", status: "AVAILABLE" },
+      applicant: TENANT_A,
+      history: [],
+    });
+
+    const res = await transitionBooking(OWNER_PROFILE, "b-await", {
+      status: "CANCELLED",
+      note: "Melewati batas waktu pembayaran",
+    });
+
+    expect(res.status).toBe("CANCELLED");
+    expect(h.mockRoomUnit.updateMany).toHaveBeenCalledWith({
+      where: { id: "ru-1", status: "RESERVED" },
+      data: { status: "AVAILABLE" },
+    });
+    expect(h.mockNotification.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          profileId: TENANT_A.id,
+          type: "BOOKING",
+          linkUrl: "/dashboard/bookings",
+        }),
+      })
+    );
+  });
+
+  it("11. Applicant cancels own PENDING booking and notifies property owner", async () => {
+    const dualRoleApplicant: Profile = {
+      ...TENANT_A,
+      id: "33333333-3333-4333-8333-333333333333",
+      role: "OWNER",
+    };
+
+    h.mockBooking.findFirst.mockResolvedValueOnce({
+      id: "b-pend",
+      code: "BK-20260901-PD",
+      applicantId: dualRoleApplicant.id,
+      status: "PENDING",
+      propertyId: "p-1",
+      roomUnitId: null,
+      property: { ownerId: OWNER_PROFILE.id, name: "Kost Damai" },
+    });
+    h.mockBooking.update.mockResolvedValueOnce({
+      id: "b-pend",
+      code: "BK-20260901-PD",
+      status: "CANCELLED",
+      monthlyPriceSnapshot: new Prisma.Decimal(1500000),
+      depositSnapshot: null,
+      property: { id: "p-1", slug: "kost-damai", name: "Kost Damai", city: "Bandung", ownerId: OWNER_PROFILE.id, owner: OWNER_PROFILE },
+      roomType: { id: "rt-1", name: "Room A", sizeM2: 12 },
+      roomUnit: null,
+      applicant: dualRoleApplicant,
+      history: [],
+    });
+
+    const res = await transitionBooking(dualRoleApplicant, "b-pend", {
+      status: "CANCELLED",
+      note: "Berubah rencana",
+    });
+
+    expect(res.status).toBe("CANCELLED");
+    expect(h.mockNotification.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          profileId: OWNER_PROFILE.id,
+          type: "BOOKING",
+          linkUrl: "/owner/bookings",
+        }),
+      })
+    );
+  });
 });

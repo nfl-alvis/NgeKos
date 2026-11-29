@@ -8,6 +8,7 @@ import {
   canConfirmTermination,
 } from "@/server/mutual-termination-policy";
 import { creditWallet } from "@/server/wallet-service";
+import { isTelegramConfigured, sendTelegramMessage } from "@/server/telegram-service";
 import type { Profile } from "@prisma/client";
 
 export interface RequestTerminationInput {
@@ -75,8 +76,8 @@ export async function requestTermination(input: RequestTerminationInput) {
     damageDeductionAmount: Number(input.damageDeduction || 0),
   });
 
-  return prisma.$transaction(async (tx) => {
-    const updated = await tx.booking.update({
+  const updated = await prisma.$transaction(async (tx) => {
+    const nextBooking = await tx.booking.update({
       where: { id: booking.id },
       data: {
         terminationStatus: "REQUESTED",
@@ -97,6 +98,30 @@ export async function requestTermination(input: RequestTerminationInput) {
       },
     });
 
+    const recipientProfileId =
+      requestedBy === "TENANT" ? booking.property.ownerId : booking.applicantId;
+    const formattedRefund = `Rp ${refundCalc.totalRefundToTenant.toLocaleString("id-ID")}`;
+
+    try {
+      await tx.notification.create({
+        data: {
+          profileId: recipientProfileId,
+          type: "BOOKING",
+          title:
+            requestedBy === "TENANT"
+              ? "Permohonan Berhenti Sewa dari Penyewa"
+              : "Pemilik Mengajukan Berhenti Sewa",
+          body:
+            requestedBy === "TENANT"
+              ? `${input.profile.fullName || "Penyewa"} mengajukan berhenti sewa lebih awal untuk ${booking.property.name} (#${booking.code}). Alasan: ${input.reason.trim()}. Estimasi refund: ${formattedRefund}.`
+              : `Pemilik ${booking.property.name} (#${booking.code}) mengajukan penghentian sewa lebih awal. Alasan: ${input.reason.trim()}. Estimasi refund ke dompet Anda: ${formattedRefund}.`,
+          linkUrl: requestedBy === "TENANT" ? "/owner/bookings" : "/tenant/contract",
+        },
+      });
+    } catch (notifErr) {
+      console.error("[requestTermination] Failed to create notification:", notifErr);
+    }
+
     await recordAuditLog({
       tx,
       actor: input.profile,
@@ -110,8 +135,34 @@ export async function requestTermination(input: RequestTerminationInput) {
       },
     });
 
-    return updated;
+    return nextBooking;
   });
+
+  if (requestedBy === "TENANT" && isTelegramConfigured()) {
+    try {
+      const ownerProfile = await prisma.profile.findUnique({
+        where: { id: booking.property.ownerId },
+        select: { telegramChatId: true },
+      });
+      if (ownerProfile?.telegramChatId) {
+        const formattedRefund = `Rp ${refundCalc.totalRefundToTenant.toLocaleString("id-ID")}`;
+        await sendTelegramMessage(
+          ownerProfile.telegramChatId,
+          `⚠️ <b>Permohonan Berhenti Sewa</b>\n\n` +
+            `Kode: <b>#${booking.code}</b>\n` +
+            `Properti: <b>${booking.property.name}</b>\n` +
+            `Penyewa: <b>${input.profile.fullName || "Penyewa"}</b>\n` +
+            `Alasan: ${input.reason.trim()}\n` +
+            `Estimasi Refund: <b>${formattedRefund}</b>\n\n` +
+            `Silakan tinjau dan setujui/tolak di menu Booking Masuk.`
+        );
+      }
+    } catch (tgErr) {
+      console.warn("[requestTermination] Telegram notification failed:", tgErr);
+    }
+  }
+
+  return updated;
 }
 
 export async function confirmTermination(input: ConfirmTerminationInput) {
@@ -158,6 +209,11 @@ export async function confirmTermination(input: ConfirmTerminationInput) {
   }
 
   const now = new Date();
+  const requesterIsOwner = booking.terminationRequestedBy === "OWNER";
+  const requesterProfileId = requesterIsOwner
+    ? booking.property.ownerId
+    : booking.applicantId;
+  const requesterLinkUrl = requesterIsOwner ? "/owner/bookings" : "/tenant/contract";
 
   return prisma.$transaction(async (tx) => {
     if (input.action === "APPROVE") {
@@ -199,6 +255,23 @@ export async function confirmTermination(input: ConfirmTerminationInput) {
         include: { property: true, roomUnit: true },
       });
 
+      try {
+        const formattedRefund = `Rp ${refundAmount.toLocaleString("id-ID")}`;
+        await tx.notification.create({
+          data: {
+            profileId: requesterProfileId,
+            type: "BOOKING",
+            title: "Berhenti Sewa Disetujui",
+            body: requesterIsOwner
+              ? `Penyewa menyetujui penghentian sewa untuk ${booking.property.name} (#${booking.code}). Unit kamar kembali tersedia.`
+              : `Pemilik menyetujui penghentian sewa untuk ${booking.property.name} (#${booking.code}). Dana refund ${formattedRefund} telah dikembalikan ke Dompet Anda.`,
+            linkUrl: requesterLinkUrl,
+          },
+        });
+      } catch (notifErr) {
+        console.error("[confirmTermination] Failed to create approval notification:", notifErr);
+      }
+
       await recordAuditLog({
         tx,
         actor: input.profile,
@@ -226,6 +299,20 @@ export async function confirmTermination(input: ConfirmTerminationInput) {
         },
         include: { property: true, roomUnit: true },
       });
+
+      try {
+        await tx.notification.create({
+          data: {
+            profileId: requesterProfileId,
+            type: "BOOKING",
+            title: "Permohonan Berhenti Sewa Ditolak",
+            body: `Permohonan berhenti sewa untuk ${booking.property.name} (#${booking.code}) ditolak${input.rejectionReason ? `: ${input.rejectionReason.trim()}` : "."}`,
+            linkUrl: requesterLinkUrl,
+          },
+        });
+      } catch (notifErr) {
+        console.error("[confirmTermination] Failed to create rejection notification:", notifErr);
+      }
 
       await recordAuditLog({
         tx,

@@ -210,7 +210,14 @@ export async function transitionBooking(
       }
     }
 
-    if (!canTransitionBooking(booking.status, input.status, profile.role)) {
+    const effectiveRole =
+      profile.role === "ADMIN"
+        ? "ADMIN"
+        : ownsBooking && !ownsProperty
+          ? "SEEKER"
+          : profile.role;
+
+    if (!canTransitionBooking(booking.status, input.status, effectiveRole)) {
       throw new ApiError(409, "INVALID_BOOKING_TRANSITION", "Perubahan status pengajuan sewa tidak diizinkan");
     }
 
@@ -278,16 +285,28 @@ export async function transitionBooking(
             linkUrl: "/dashboard",
           },
         });
-      } else if (input.status === "CANCELLED" && profile.role === "SEEKER") {
-        await tx.notification.create({
-          data: {
-            profileId: booking.property.ownerId,
-            type: "BOOKING",
-            title: "Booking Cancelled",
-            body: `The rental request for "${booking.property.name}" has been cancelled by the applicant.`,
-            linkUrl: "/owner/bookings",
-          },
-        });
+      } else if (input.status === "CANCELLED") {
+        if (ownsBooking && !ownsProperty) {
+          await tx.notification.create({
+            data: {
+              profileId: booking.property.ownerId,
+              type: "BOOKING",
+              title: "Booking Dibatalkan Penyewa",
+              body: `Pengajuan sewa untuk "${booking.property.name}" (#${booking.code}) telah dibatalkan oleh penyewa.${input.note ? ` Alasan: ${input.note}` : ""}`,
+              linkUrl: "/owner/bookings",
+            },
+          });
+        } else {
+          await tx.notification.create({
+            data: {
+              profileId: booking.applicantId,
+              type: "BOOKING",
+              title: "Booking Dibatalkan Pemilik",
+              body: `Booking Anda untuk "${booking.property.name}" (#${booking.code}) dibatalkan oleh pemilik kos.${input.note ? ` Alasan: ${input.note}` : ""}`,
+              linkUrl: "/dashboard/bookings",
+            },
+          });
+        }
       }
     } catch (notifErr) {
       console.error("Failed to notify user on booking transition:", notifErr);

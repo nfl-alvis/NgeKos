@@ -9,6 +9,9 @@ const { mockPrisma, mockCreditWallet } = vi.hoisted(() => ({
     roomUnit: {
       update: vi.fn(),
     },
+    notification: {
+      create: vi.fn(),
+    },
     $transaction: vi.fn((callback) => callback(mockPrisma)),
   },
   mockCreditWallet: vi.fn(),
@@ -18,7 +21,12 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/server/wallet-service", () => ({ creditWallet: mockCreditWallet }));
 vi.mock("@/server/audit-service", () => ({ recordAuditLog: vi.fn() }));
+vi.mock("@/server/telegram-service", () => ({
+  isTelegramConfigured: vi.fn(() => false),
+  sendTelegramMessage: vi.fn(),
+}));
 
+import type { Profile } from "@prisma/client";
 import {
   requestTermination,
   confirmTermination,
@@ -33,13 +41,13 @@ describe("mutual-termination-service", () => {
     id: "p-tenant",
     fullName: "Penyewa Budi",
     role: "SEEKER" as const,
-  };
+  } as unknown as Profile;
 
   const ownerProfile = {
     id: "p-owner",
     fullName: "Pemilik Kos",
     role: "OWNER" as const,
-  };
+  } as unknown as Profile;
 
   const sampleBooking = {
     id: "b-1",
@@ -68,7 +76,7 @@ describe("mutual-termination-service", () => {
 
       const res = await requestTermination({
         bookingId: "b-1",
-        profile: tenantProfile as any,
+        profile: tenantProfile,
         reason: "Pindah kerja ke kota lain",
       });
 
@@ -80,6 +88,42 @@ describe("mutual-termination-service", () => {
             terminationStatus: "REQUESTED",
             terminationRequestedBy: "TENANT",
             terminationReason: "Pindah kerja ke kota lain",
+          }),
+        })
+      );
+      expect(mockPrisma.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            profileId: "p-owner",
+            type: "BOOKING",
+            linkUrl: "/owner/bookings",
+          }),
+        })
+      );
+    });
+
+    it("notifies tenant when owner submits termination request", async () => {
+      mockPrisma.booking.findFirst.mockResolvedValueOnce(sampleBooking);
+      mockPrisma.booking.update.mockResolvedValueOnce({
+        ...sampleBooking,
+        terminationStatus: "REQUESTED",
+        terminationRequestedBy: "OWNER",
+        terminationReason: "Renovasi besar unit kamar",
+      });
+
+      const res = await requestTermination({
+        bookingId: "b-1",
+        profile: ownerProfile,
+        reason: "Renovasi besar unit kamar",
+      });
+
+      expect(res.terminationRequestedBy).toBe("OWNER");
+      expect(mockPrisma.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            profileId: "p-tenant",
+            type: "BOOKING",
+            linkUrl: "/tenant/contract",
           }),
         })
       );
@@ -105,7 +149,7 @@ describe("mutual-termination-service", () => {
 
       const res = await confirmTermination({
         bookingId: "b-1",
-        profile: ownerProfile as any, // owner confirms tenant's request
+        profile: ownerProfile, // owner confirms tenant's request
         action: "APPROVE",
       });
 
@@ -115,6 +159,84 @@ describe("mutual-termination-service", () => {
         where: { id: "unit-1" },
         data: { status: "AVAILABLE" },
       });
+      expect(mockPrisma.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            profileId: "p-tenant",
+            type: "BOOKING",
+            linkUrl: "/tenant/contract",
+          }),
+        })
+      );
+    });
+
+    it("notifies owner when tenant approves owner-initiated termination request", async () => {
+      const ownerReqBooking = {
+        ...sampleBooking,
+        terminationStatus: "REQUESTED",
+        terminationRequestedBy: "OWNER",
+        terminationReason: "Renovasi unit",
+        terminationRefundAmount: 1000000,
+      };
+
+      mockPrisma.booking.findFirst.mockResolvedValueOnce(ownerReqBooking);
+      mockPrisma.booking.update.mockResolvedValueOnce({
+        ...ownerReqBooking,
+        status: "COMPLETED",
+        terminationStatus: "APPROVED",
+      });
+
+      const res = await confirmTermination({
+        bookingId: "b-1",
+        profile: tenantProfile,
+        action: "APPROVE",
+      });
+
+      expect(res.status).toBe("COMPLETED");
+      expect(mockPrisma.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            profileId: "p-owner",
+            type: "BOOKING",
+            linkUrl: "/owner/bookings",
+          }),
+        })
+      );
+    });
+
+    it("notifies tenant with reason when owner rejects termination request", async () => {
+      const requestedBooking = {
+        ...sampleBooking,
+        terminationStatus: "REQUESTED",
+        terminationRequestedBy: "TENANT",
+        terminationReason: "Pindah",
+        terminationRefundAmount: 900000,
+      };
+
+      mockPrisma.booking.findFirst.mockResolvedValueOnce(requestedBooking);
+      mockPrisma.booking.update.mockResolvedValueOnce({
+        ...requestedBooking,
+        terminationStatus: "REJECTED",
+      });
+
+      const res = await confirmTermination({
+        bookingId: "b-1",
+        profile: ownerProfile,
+        action: "REJECT",
+        rejectionReason: "Kontrak minimal belum terpenuhi",
+      });
+
+      expect(res.terminationStatus).toBe("REJECTED");
+      expect(mockPrisma.notification.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            profileId: "p-tenant",
+            type: "BOOKING",
+            linkUrl: "/tenant/contract",
+            body: expect.stringContaining("Kontrak minimal belum terpenuhi"),
+          }),
+        })
+      );
     });
 
     it("rejects confirmation if the same requester attempts to approve", async () => {
@@ -129,7 +251,7 @@ describe("mutual-termination-service", () => {
       await expect(
         confirmTermination({
           bookingId: "b-1",
-          profile: tenantProfile as any, // same requester!
+          profile: tenantProfile, // same requester!
           action: "APPROVE",
         })
       ).rejects.toThrow();

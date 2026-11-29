@@ -95,9 +95,46 @@ export default function BookingList() {
 
   const [items, setItems] = useState<Booking[]>([]);
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const [isCancelling, setIsCancelling] = useState(false);
   const [tab, setTab] = useState<"all" | "pending" | "awaiting" | "active" | "history">("all");
   const [search, setSearch] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleCancelBooking = async () => {
+    if (!cancelTarget || isCancelling) return;
+    setIsCancelling(true);
+    try {
+      const res = await fetch(`/api/bookings/${cancelTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "CANCELLED",
+          ...(cancelReason.trim() ? { note: cancelReason.trim() } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error?.message || json?.message || "Gagal membatalkan booking");
+      }
+      setItems((prev) =>
+        prev.map((b) =>
+          b.id === cancelTarget.id
+            ? { ...b, status: "cancelled", statusNote: cancelReason.trim() || b.statusNote }
+            : b
+        )
+      );
+      toast.success(`Pengajuan #${cancelTarget.id} berhasil dibatalkan.`);
+      setCancelTarget(null);
+      setCancelReason("");
+      setSelectedBooking(null);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Gagal membatalkan pengajuan.");
+    } finally {
+      setIsCancelling(false);
+    }
+  };
 
   useEffect(() => {
     fetch("/api/bookings?as=applicant")
@@ -366,6 +403,10 @@ export default function BookingList() {
               key={booking.id}
               booking={booking}
               onDetail={setSelectedBooking}
+              onCancel={(b) => {
+                setCancelTarget(b);
+                setCancelReason("");
+              }}
               copiedId={copiedId}
               onCopyId={copyCode}
             />
@@ -536,6 +577,19 @@ export default function BookingList() {
                     <span>Buka Kontrak & Status Hunian</span>
                   </button>
                 )}
+                {(selectedBooking.status === "pending" || selectedBooking.status === "approved-awaiting-payment") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCancelTarget(selectedBooking);
+                      setCancelReason("");
+                    }}
+                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#EBC4C0] bg-[#FAEAE8]/60 px-4 py-2.5 text-xs font-semibold text-[#9C3B32] transition-colors hover:bg-[#FAEAE8]"
+                  >
+                    <XCircle className="size-3.5" />
+                    <span>Batalkan Pengajuan Sewa</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedBooking(null)}
@@ -548,6 +602,53 @@ export default function BookingList() {
           </DialogContent>
         )}
       </Dialog>
+
+      {/* Cancel Booking Confirmation Dialog */}
+      <Dialog open={Boolean(cancelTarget)} onOpenChange={(open) => !open && setCancelTarget(null)}>
+        {cancelTarget && (
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle>Batalkan Pengajuan Sewa</DialogTitle>
+            </DialogHeader>
+            <p className="text-xs text-nk-text-muted">
+              Anda yakin ingin membatalkan booking{" "}
+              <span className="font-mono font-semibold text-nk-text">#{cancelTarget.id}</span> untuk{" "}
+              <strong className="text-nk-text">{cancelTarget.propertyName}</strong>? Pemilik kos akan menerima notifikasi pembatalan ini.
+            </p>
+            <div className="mt-2">
+              <label htmlFor="seeker-cancel-reason" className="mb-1 block text-xs font-medium text-nk-text">
+                Alasan Pembatalan (Opsional)
+              </label>
+              <textarea
+                id="seeker-cancel-reason"
+                rows={3}
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="Contoh: Berubah jadwal atau memilih lokasi lain."
+                className="w-full resize-none rounded-lg border border-nk-border bg-nk-surface px-3 py-2 text-xs text-nk-text outline-none focus:border-nk-accent"
+              />
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={() => setCancelTarget(null)}
+                className="rounded-lg border border-nk-border px-3 py-1.5 text-xs font-medium text-nk-text hover:bg-nk-warm"
+              >
+                Kembali
+              </button>
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={handleCancelBooking}
+                className="rounded-lg bg-[#9C3B32] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {isCancelling ? "Membatalkan..." : "Ya, Batalkan"}
+              </button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 }
@@ -555,11 +656,13 @@ export default function BookingList() {
 function BookingCardItem({
   booking,
   onDetail,
+  onCancel,
   copiedId,
   onCopyId,
 }: {
   booking: Booking;
   onDetail: (b: Booking) => void;
+  onCancel: (b: Booking) => void;
   copiedId: string | null;
   onCopyId: (id: string) => void;
 }) {
@@ -692,6 +795,16 @@ function BookingCardItem({
         )}
 
         <div className="ml-auto flex items-center gap-2">
+          {(booking.status === "pending" || isAwaiting) && (
+            <button
+              type="button"
+              onClick={() => onCancel(booking)}
+              className="rounded-lg border border-[#EBC4C0] bg-nk-surface px-3 py-1.5 text-xs font-medium text-[#9C3B32] transition-colors hover:bg-[#FAEAE8] active:scale-[0.99]"
+            >
+              Batalkan
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => onDetail(booking)}

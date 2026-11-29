@@ -3,6 +3,7 @@ import { ApiError } from "@/server/http";
 import { recordAuditLog } from "@/server/audit-service";
 import { bookingIdentifierWhere } from "@/server/booking-identifier";
 import { creditWallet } from "@/server/wallet-service";
+import { isTelegramConfigured, sendTelegramMessage } from "@/server/telegram-service";
 import {
   canTenantCheckIn,
   canOwnerCheckIn,
@@ -326,6 +327,20 @@ export async function tenantRequestCheckOut({
       },
     });
 
+    try {
+      await tx.notification.create({
+        data: {
+          profileId: booking.property.ownerId,
+          type: "BOOKING",
+          title: "Pengajuan Check-Out dari Penyewa",
+          body: `${profile.fullName || "Penyewa"} mengajukan check-out untuk ${booking.property.name} (#${booking.code})${checkOutNotes ? `. Catatan: ${checkOutNotes.trim()}` : "."}`,
+          linkUrl: "/owner/bookings",
+        },
+      });
+    } catch (notifErr) {
+      console.error("[tenantRequestCheckOut] Failed to create notification:", notifErr);
+    }
+
     await recordAuditLog({
       tx,
       actor: profile,
@@ -343,6 +358,27 @@ export async function tenantRequestCheckOut({
 
     return updatedBooking;
   }, TX_OPTIONS);
+
+  if (isTelegramConfigured()) {
+    try {
+      const ownerProfile = await prisma.profile.findUnique({
+        where: { id: booking.property.ownerId },
+        select: { telegramChatId: true },
+      });
+      if (ownerProfile?.telegramChatId) {
+        await sendTelegramMessage(
+          ownerProfile.telegramChatId,
+          `📦 <b>Pengajuan Check-Out</b>\n\n` +
+            `Kode: <b>#${booking.code}</b>\n` +
+            `Properti: <b>${booking.property.name}</b>\n` +
+            `Penyewa: <b>${profile.fullName || "Penyewa"}</b>\n\n` +
+            `Silakan lakukan inspeksi kamar & konfirmasi check-out di menu Booking Masuk.`
+        );
+      }
+    } catch (tgErr) {
+      console.warn("[tenantRequestCheckOut] Telegram notification failed:", tgErr);
+    }
+  }
 
   return updated;
 }
@@ -421,6 +457,20 @@ export async function ownerConfirmCheckOut({
           terminatedAt: now,
         },
       });
+    }
+
+    try {
+      await tx.notification.create({
+        data: {
+          profileId: booking.applicantId,
+          type: "BOOKING",
+          title: "Check-Out Dikonfirmasi Pemilik",
+          body: `Check-out Anda untuk ${booking.property.name} (#${booking.code}) telah dikonfirmasi oleh pemilik kos.${depositRefundAmount && depositRefundAmount > 0 ? ` Deposit sebesar Rp ${Math.round(depositRefundAmount).toLocaleString("id-ID")} dikembalikan ke Dompet Anda.` : ""}`,
+          linkUrl: "/tenant/contract",
+        },
+      });
+    } catch (notifErr) {
+      console.error("[ownerConfirmCheckOut] Failed to create notification:", notifErr);
     }
 
     await recordAuditLog({

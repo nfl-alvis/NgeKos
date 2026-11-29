@@ -11,9 +11,10 @@ import {
 
 describe("Pillar 1: Booking Sewa Flow & Policies", () => {
   it("enforces valid booking status transitions for OWNER", () => {
-    // Owner can approve or reject a PENDING booking
+    // Owner can approve or reject a PENDING booking, and cancel an unpaid APPROVED booking
     expect(canTransitionBooking("PENDING", "APPROVED_AWAITING_PAYMENT", "OWNER")).toBe(true);
     expect(canTransitionBooking("PENDING", "REJECTED", "OWNER")).toBe(true);
+    expect(canTransitionBooking("APPROVED_AWAITING_PAYMENT", "CANCELLED", "OWNER")).toBe(true);
 
     // Owner cannot mark directly as ACTIVE or CANCELLED from PENDING
     expect(canTransitionBooking("PENDING", "ACTIVE", "OWNER")).toBe(false);
