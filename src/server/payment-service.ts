@@ -4,10 +4,20 @@ import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/server/http";
 import { recordAuditLog } from "@/server/audit-service";
 import { isTelegramConfigured, sendTelegramMessage } from "@/server/telegram-service";
+import {
+  PLATFORM_SERVICE_FEE_BPS,
+  extractPaymentFeeFromRecord,
+  type OnlineRentalKind,
+  type ServiceFeeBreakdown,
+  type StoredPaymentFeeLike,
+} from "@/lib/platform-fee";
 
 export interface SettleBookingPaymentInput {
   bookingId: string;
   amount: number;
+  baseAmount?: number;
+  feeAmount?: number;
+  feeRateBps?: number;
   midtransOrderId: string;
   snapToken?: string | null;
   paymentType?: string | null;
@@ -16,13 +26,168 @@ export interface SettleBookingPaymentInput {
 }
 
 export interface SettleBookingPaymentResult {
+  settled: true;
   alreadySettled: boolean;
   bookingId: string;
 }
 
+export interface SettleInvoicePaymentInput {
+  invoiceId: string;
+  amount: number;
+  baseAmount?: number;
+  feeAmount?: number;
+  feeRateBps?: number;
+  midtransOrderId: string;
+  snapToken?: string | null;
+  paymentType?: string | null;
+  statusNote?: string;
+}
+
+export interface SettleInvoicePaymentResult {
+  settled: true;
+  alreadySettled: boolean;
+  invoiceId: string;
+}
+
+function resolveSettledRentalSplit(params: {
+  kind: OnlineRentalKind;
+  paidAmount: number;
+  authoritativeBase?: number | null;
+  storedPayment?: Partial<StoredPaymentFeeLike> | null;
+  explicitBaseAmount?: number;
+  explicitFeeAmount?: number;
+  explicitFeeRateBps?: number;
+}): ServiceFeeBreakdown {
+  const paidGross = Math.max(0, Math.round(Number(params.paidAmount || 0)));
+
+  if (params.explicitBaseAmount !== undefined) {
+    const baseAmount = Math.max(0, Math.round(Number(params.explicitBaseAmount)));
+    const feeAmount =
+      params.explicitFeeAmount !== undefined
+        ? Math.max(0, Math.round(Number(params.explicitFeeAmount)))
+        : Math.max(0, paidGross - baseAmount);
+    const feeRateBps =
+      params.explicitFeeRateBps ?? (feeAmount > 0 ? PLATFORM_SERVICE_FEE_BPS : 0);
+    return {
+      kind: params.kind,
+      baseAmount,
+      feeRateBps,
+      feeAmount,
+      grossAmount: paidGross > 0 ? paidGross : baseAmount + feeAmount,
+      ownerNetAmount: baseAmount,
+      platformRevenueAmount: feeAmount,
+    };
+  }
+
+  if (
+    params.storedPayment &&
+    params.storedPayment.baseAmount !== null &&
+    params.storedPayment.baseAmount !== undefined
+  ) {
+    return extractPaymentFeeFromRecord({
+      amount: params.storedPayment.amount ?? paidGross,
+      baseAmount: params.storedPayment.baseAmount,
+      feeRateBps: params.storedPayment.feeRateBps,
+      feeAmount: params.storedPayment.feeAmount,
+      netAmount: params.storedPayment.netAmount,
+      method: "MIDTRANS",
+      midtransOrderId: params.storedPayment.midtransOrderId,
+      bookingId: params.storedPayment.bookingId,
+      invoiceId: params.storedPayment.invoiceId,
+    });
+  }
+
+  if (
+    params.authoritativeBase !== null &&
+    params.authoritativeBase !== undefined &&
+    Number.isFinite(Number(params.authoritativeBase))
+  ) {
+    const baseAmount = Math.max(0, Math.round(Number(params.authoritativeBase)));
+    const feeAmount = Math.max(0, paidGross - baseAmount);
+    return {
+      kind: params.kind,
+      baseAmount,
+      feeRateBps: feeAmount > 0 ? PLATFORM_SERVICE_FEE_BPS : 0,
+      feeAmount,
+      grossAmount: paidGross > 0 ? paidGross : baseAmount,
+      ownerNetAmount: Math.min(baseAmount, paidGross > 0 ? paidGross : baseAmount),
+      platformRevenueAmount: feeAmount,
+    };
+  }
+
+  return {
+    kind: params.kind,
+    baseAmount: paidGross,
+    feeRateBps: 0,
+    feeAmount: 0,
+    grossAmount: paidGross,
+    ownerNetAmount: paidGross,
+    platformRevenueAmount: 0,
+  };
+}
+
+async function recordIdempotentEscrowHoldInTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    ownerId?: string | null;
+    amount: number;
+    referenceId: string;
+    description: string;
+    payoutEligibleAt: Date | null;
+  }
+) {
+  const escrowAmount = Math.max(0, Math.round(Number(params.amount || 0)));
+  if (
+    escrowAmount <= 0 ||
+    !params.ownerId ||
+    !tx.wallet ||
+    !tx.walletTransaction
+  ) {
+    return;
+  }
+
+  const ownerId = params.ownerId;
+  let ownerWallet = await tx.wallet.findUnique({ where: { profileId: ownerId } });
+  if (!ownerWallet) {
+    ownerWallet = await tx.wallet.create({
+      data: { profileId: ownerId, balance: 0, heldBalance: 0 },
+    });
+  }
+
+  const existingHold = tx.walletTransaction.findFirst
+    ? await tx.walletTransaction.findFirst({
+        where: {
+          walletId: ownerWallet.id,
+          referenceId: params.referenceId,
+          type: "EARNING_HOLD",
+        },
+        select: { id: true },
+      })
+    : null;
+
+  if (!existingHold) {
+    await tx.wallet.update({
+      where: { id: ownerWallet.id },
+      data: { heldBalance: { increment: escrowAmount } },
+    });
+
+    await tx.walletTransaction.create({
+      data: {
+        walletId: ownerWallet.id,
+        amount: escrowAmount,
+        type: "EARNING_HOLD",
+        status: "PENDING",
+        referenceId: params.referenceId,
+        description: params.description,
+        payoutEligibleAt: params.payoutEligibleAt,
+      },
+    });
+  }
+}
+
 /**
  * Menandai booking sebagai lunas: booking menjadi ACTIVE, unit kamar menjadi
- * OCCUPIED, dan mencatat baris Payment berstatus VERIFIED.
+ * OCCUPIED, dan mencatat baris Payment berstatus VERIFIED beserta rincian service fee.
  *
  * Idempoten — pemanggilan ulang untuk booking yang sudah ACTIVE
  * tidak mengubah apa pun dan tidak menduplikasi baris Payment.
@@ -42,6 +207,7 @@ export async function settleBookingPayment(
         propertyId: true,
         roomTypeId: true,
         applicantId: true,
+        monthlyPriceSnapshot: true,
         depositSnapshot: true,
         checkedInAt: true,
         applicant: { select: { fullName: true } },
@@ -98,7 +264,34 @@ export async function settleBookingPayment(
     let paymentId = "unknown";
     const existingPayment = await tx.payment.findUnique({
       where: { midtransOrderId: input.midtransOrderId },
-      select: { id: true, status: true },
+      select: {
+        id: true,
+        status: true,
+        amount: true,
+        baseAmount: true,
+        feeRateBps: true,
+        feeAmount: true,
+        netAmount: true,
+      },
+    });
+
+    const rawSnapshot =
+      booking.depositSnapshot !== null && booking.depositSnapshot !== undefined
+        ? Number(booking.depositSnapshot)
+        : booking.monthlyPriceSnapshot !== null && booking.monthlyPriceSnapshot !== undefined
+          ? Number(booking.monthlyPriceSnapshot)
+          : null;
+
+    const breakdown = resolveSettledRentalSplit({
+      kind: "BOOKING_ONLINE",
+      paidAmount: input.amount,
+      authoritativeBase: rawSnapshot,
+      storedPayment: existingPayment
+        ? { ...existingPayment, midtransOrderId: input.midtransOrderId, bookingId: booking.id }
+        : null,
+      explicitBaseAmount: input.baseAmount,
+      explicitFeeAmount: input.feeAmount,
+      explicitFeeRateBps: input.feeRateBps,
     });
 
     if (!existingPayment) {
@@ -107,7 +300,11 @@ export async function settleBookingPayment(
           bookingId: booking.id,
           method: "MIDTRANS",
           status: "VERIFIED",
-          amount: new Prisma.Decimal(Math.round(input.amount)),
+          amount: new Prisma.Decimal(breakdown.grossAmount),
+          baseAmount: new Prisma.Decimal(breakdown.baseAmount),
+          feeRateBps: breakdown.feeRateBps,
+          feeAmount: new Prisma.Decimal(breakdown.feeAmount),
+          netAmount: new Prisma.Decimal(breakdown.ownerNetAmount),
           reference: input.midtransOrderId,
           midtransOrderId: input.midtransOrderId,
           snapToken: input.snapToken ?? null,
@@ -123,6 +320,11 @@ export async function settleBookingPayment(
         where: { midtransOrderId: input.midtransOrderId },
         data: {
           status: "VERIFIED",
+          amount: new Prisma.Decimal(breakdown.grossAmount),
+          baseAmount: new Prisma.Decimal(breakdown.baseAmount),
+          feeRateBps: breakdown.feeRateBps,
+          feeAmount: new Prisma.Decimal(breakdown.feeAmount),
+          netAmount: new Prisma.Decimal(breakdown.ownerNetAmount),
           paymentType: input.paymentType ?? undefined,
           paidAt: settledAt,
           settlementAt: settledAt,
@@ -132,66 +334,30 @@ export async function settleBookingPayment(
       paymentId = existingPayment.id;
     }
 
-    // Escrow: Record paid amount in owner's wallet as heldBalance (idempotent per booking)
-    const escrowAmount = Math.max(0, Math.round(Number(input.amount || 0)));
-    if (
-      escrowAmount > 0 &&
-      booking.property?.ownerId &&
-      tx.wallet &&
-      tx.walletTransaction
-    ) {
-      const ownerId = booking.property.ownerId;
-      let ownerWallet = await tx.wallet.findUnique({ where: { profileId: ownerId } });
-      if (!ownerWallet) {
-        ownerWallet = await tx.wallet.create({
-          data: { profileId: ownerId, balance: 0, heldBalance: 0 },
-        });
-      }
+    // Escrow: Record owner's rental share (excluding platform service fee) in owner's wallet as heldBalance (idempotent per booking)
+    const escrowAmount = Math.max(0, Math.round(breakdown.ownerNetAmount));
+    const payoutEligibleAt = booking.checkedInAt
+      ? new Date(new Date(booking.checkedInAt).getTime() + 24 * 60 * 60 * 1000)
+      : null;
 
-      const existingHold = tx.walletTransaction.findFirst
-        ? await tx.walletTransaction.findFirst({
-            where: {
-              walletId: ownerWallet.id,
-              referenceId: booking.id,
-              type: "EARNING_HOLD",
-            },
-            select: { id: true },
-          })
-        : null;
+    const isDpPayment =
+      booking.depositSnapshot !== null &&
+      booking.depositSnapshot !== undefined &&
+      Number(booking.depositSnapshot) > 0 &&
+      Math.round(Number(booking.depositSnapshot)) === escrowAmount;
 
-      if (!existingHold) {
-        const payoutEligibleAt = booking.checkedInAt
-          ? new Date(new Date(booking.checkedInAt).getTime() + 24 * 60 * 60 * 1000)
-          : null;
+    await recordIdempotentEscrowHoldInTx(tx, {
+      ownerId: booking.property?.ownerId,
+      amount: escrowAmount,
+      referenceId: booking.id,
+      description: isDpPayment
+        ? `Pembayaran DP / Booking (${booking.property?.name || "Properti"}${booking.code ? ` #${booking.code}` : ""}) - Menunggu Check-in`
+        : `Uang sewa (${booking.property?.name || "Properti"}${booking.code ? ` #${booking.code}` : ""}) - Menunggu Check-in`,
+      payoutEligibleAt,
+    });
 
-        await tx.wallet.update({
-          where: { id: ownerWallet.id },
-          data: { heldBalance: { increment: escrowAmount } },
-        });
-
-        const isDpPayment =
-          booking.depositSnapshot !== null &&
-          booking.depositSnapshot !== undefined &&
-          Number(booking.depositSnapshot) > 0 &&
-          Math.round(Number(booking.depositSnapshot)) === escrowAmount;
-
-        await tx.walletTransaction.create({
-          data: {
-            walletId: ownerWallet.id,
-            amount: escrowAmount,
-            type: "EARNING_HOLD",
-            status: "PENDING",
-            referenceId: booking.id,
-            description: isDpPayment
-              ? `Pembayaran DP / Booking (${booking.property.name}${booking.code ? ` #${booking.code}` : ""}) - Menunggu Check-in`
-              : `Uang sewa (${booking.property.name}${booking.code ? ` #${booking.code}` : ""}) - Menunggu Check-in`,
-            payoutEligibleAt,
-          },
-        });
-      }
-    }
-
-    const formattedAmount = `Rp ${Math.round(input.amount).toLocaleString("id-ID")}`;
+    const formattedOwnerAmount = `Rp ${breakdown.ownerNetAmount.toLocaleString("id-ID")}`;
+    const formattedPaidAmount = `Rp ${breakdown.grossAmount.toLocaleString("id-ID")}`;
     const bookingLabel = booking.code ? `#${booking.code} ` : "";
     const propertyName = booking.property?.name || "Properti";
     const tenantName = booking.applicant?.fullName || "Penyewa";
@@ -203,7 +369,7 @@ export async function settleBookingPayment(
             profileId: booking.property.ownerId,
             type: "PAYMENT",
             title: "Pembayaran Booking Diterima",
-            body: `${tenantName} telah melunasi pembayaran ${bookingLabel}(${propertyName}) sebesar ${formattedAmount}. Dana masuk ke Saldo Tertahan (Escrow).`,
+            body: `${tenantName} telah melunasi pembayaran ${bookingLabel}(${propertyName}) sebesar ${formattedOwnerAmount}. Dana masuk ke Saldo Tertahan (Escrow).`,
             linkUrl: "/owner/wallet",
           },
         });
@@ -215,7 +381,7 @@ export async function settleBookingPayment(
             profileId: booking.applicantId,
             type: "PAYMENT",
             title: "Pembayaran Berhasil Dikonfirmasi",
-            body: `Pembayaran Anda untuk booking ${bookingLabel}(${propertyName}) sebesar ${formattedAmount} telah terverifikasi.`,
+            body: `Pembayaran Anda untuk booking ${bookingLabel}(${propertyName}) sebesar ${formattedPaidAmount} telah terverifikasi.`,
             linkUrl: `/dashboard/bookings/${booking.id}`,
           },
         });
@@ -228,6 +394,7 @@ export async function settleBookingPayment(
           bookingCode: booking.code || booking.id.slice(0, 8),
           propertyName,
           tenantName,
+          ownerNetAmount: breakdown.ownerNetAmount,
         }
       : null;
 
@@ -241,7 +408,10 @@ export async function settleBookingPayment(
       metadata: {
         bookingId: booking.id,
         midtransOrderId: input.midtransOrderId,
-        amount: input.amount,
+        amount: breakdown.grossAmount,
+        baseAmount: breakdown.baseAmount,
+        feeAmount: breakdown.feeAmount,
+        ownerNetAmount: breakdown.ownerNetAmount,
         paymentType: input.paymentType,
       },
     });
@@ -256,7 +426,7 @@ export async function settleBookingPayment(
         select: { telegramChatId: true },
       });
       if (ownerProfile?.telegramChatId) {
-        const formattedAmount = `Rp ${Math.round(input.amount).toLocaleString("id-ID")}`;
+        const formattedAmount = `Rp ${txResult.telegramInfo.ownerNetAmount.toLocaleString("id-ID")}`;
         await sendTelegramMessage(
           ownerProfile.telegramChatId,
           `💰 <b>Pembayaran Booking Diterima!</b>\n\n` +
@@ -272,7 +442,11 @@ export async function settleBookingPayment(
     }
   }
 
-  return { alreadySettled: txResult.alreadySettled, bookingId: txResult.bookingId };
+  return {
+    settled: true,
+    alreadySettled: txResult.alreadySettled,
+    bookingId: txResult.bookingId,
+  };
 }
 
 export interface SettleSubscriptionPaymentInput {
@@ -284,6 +458,7 @@ export interface SettleSubscriptionPaymentInput {
 }
 
 export interface SettleSubscriptionPaymentResult {
+  settled: true;
   alreadySettled: boolean;
   subscriptionId: string;
 }
@@ -291,7 +466,7 @@ export interface SettleSubscriptionPaymentResult {
 /**
  * Menandai pembayaran paket langganan owner sebagai lunas:
  * Subscription menjadi ACTIVE dengan masa aktif 30 hari ke depan,
- * Payment menjadi VERIFIED, dan dicatat audit log.
+ * Payment menjadi VERIFIED (0% komisi service fee), dan dicatat audit log.
  * Idempoten bila dipanggil berulang.
  */
 export async function settleSubscriptionPayment(
@@ -322,6 +497,7 @@ export async function settleSubscriptionPayment(
         orderBy: { createdAt: "desc" },
       });
       return {
+        settled: true,
         alreadySettled: true,
         subscriptionId: existingSub?.id || "",
       };
@@ -381,11 +557,18 @@ export async function settleSubscriptionPayment(
       subscriptionId = createdSub.id;
     }
 
-    // 4. Update Payment menjadi VERIFIED
+    const planAmount = Math.max(0, Math.round(Number(plan.priceMonthly || input.amount || 0)));
+
+    // 4. Update Payment menjadi VERIFIED (0% service fee commission, 100% platform SaaS revenue)
     await tx.payment.update({
       where: { id: payment.id },
       data: {
         status: "VERIFIED",
+        amount: new Prisma.Decimal(planAmount),
+        baseAmount: new Prisma.Decimal(planAmount),
+        feeRateBps: 0,
+        feeAmount: new Prisma.Decimal(0),
+        netAmount: new Prisma.Decimal(0),
         paymentType: input.paymentType ?? payment.paymentType,
         paidAt: settledAt,
         settlementAt: settledAt,
@@ -400,7 +583,7 @@ export async function settleSubscriptionPayment(
           profileId: ownerId,
           type: "SUBSCRIPTION",
           title: "Paket Langganan Aktif",
-          body: `Pembayaran paket ${plan.name} sebesar Rp ${Math.round(input.amount).toLocaleString("id-ID")} telah berhasil dikonfirmasi.`,
+          body: `Pembayaran paket ${plan.name} sebesar Rp ${Math.round(planAmount).toLocaleString("id-ID")} telah berhasil dikonfirmasi.`,
           linkUrl: "/owner/subscription",
         },
       });
@@ -417,12 +600,244 @@ export async function settleSubscriptionPayment(
         ownerId,
         planCode: plan.code,
         midtransOrderId: input.orderId,
-        amount: input.amount,
+        amount: planAmount,
+        feeAmount: 0,
         paymentType: input.paymentType,
       },
     });
 
-    return { alreadySettled: false, subscriptionId };
+    return { settled: true, alreadySettled: false, subscriptionId };
+  }, { timeout: 20000, maxWait: 10000 });
+}
+
+/**
+ * Menandai tagihan sewa bulanan (Invoice) lunas via Midtrans:
+ * Invoice menjadi PAID, Payment menjadi VERIFIED beserta rincian service fee,
+ * dan 100% nominal tagihan masuk Escrow Owner dengan jadwal rilis H+1.
+ */
+export async function settleInvoicePayment(
+  input: SettleInvoicePaymentInput
+): Promise<SettleInvoicePaymentResult> {
+  const txResult = await prisma.$transaction(async (tx) => {
+    const invoice = await tx.invoice.findUnique({
+      where: { id: input.invoiceId },
+      select: {
+        id: true,
+        code: true,
+        status: true,
+        amount: true,
+        tenantId: true,
+        propertyId: true,
+        tenant: { select: { fullName: true } },
+        property: { select: { ownerId: true, name: true } },
+      },
+    });
+    if (!invoice) throw new ApiError(404, "INVOICE_NOT_FOUND", "Invoice not found");
+
+    const existingPayment = await tx.payment.findUnique({
+      where: { midtransOrderId: input.midtransOrderId },
+      select: {
+        id: true,
+        status: true,
+        amount: true,
+        baseAmount: true,
+        feeRateBps: true,
+        feeAmount: true,
+        netAmount: true,
+      },
+    });
+
+    if (invoice.status === "PAID" && existingPayment?.status === "VERIFIED") {
+      return { alreadySettled: true, invoiceId: invoice.id, telegramInfo: null };
+    }
+
+    const settledAt = new Date();
+    const breakdown = resolveSettledRentalSplit({
+      kind: "INVOICE_ONLINE",
+      paidAmount: input.amount,
+      authoritativeBase: Number(invoice.amount),
+      storedPayment: existingPayment
+        ? { ...existingPayment, midtransOrderId: input.midtransOrderId, invoiceId: invoice.id }
+        : null,
+      explicitBaseAmount: input.baseAmount,
+      explicitFeeAmount: input.feeAmount,
+      explicitFeeRateBps: input.feeRateBps,
+    });
+
+    if (invoice.status !== "PAID") {
+      await tx.invoice.update({
+        where: { id: invoice.id },
+        data: { status: "PAID", paidAt: settledAt },
+      });
+    }
+
+    let paymentId = "unknown";
+    if (!existingPayment) {
+      const createdPayment = await tx.payment.create({
+        data: {
+          invoiceId: invoice.id,
+          method: "MIDTRANS",
+          status: "VERIFIED",
+          amount: new Prisma.Decimal(breakdown.grossAmount),
+          baseAmount: new Prisma.Decimal(breakdown.baseAmount),
+          feeRateBps: breakdown.feeRateBps,
+          feeAmount: new Prisma.Decimal(breakdown.feeAmount),
+          netAmount: new Prisma.Decimal(breakdown.ownerNetAmount),
+          reference: input.midtransOrderId,
+          midtransOrderId: input.midtransOrderId,
+          snapToken: input.snapToken ?? null,
+          paymentType: input.paymentType ?? null,
+          note: input.statusNote ?? `Pembayaran tagihan ${invoice.code || invoice.id} via Midtrans`,
+          paidAt: settledAt,
+          settlementAt: settledAt,
+          verifiedAt: settledAt,
+        },
+      });
+      paymentId = createdPayment.id;
+    } else {
+      await tx.payment.update({
+        where: { midtransOrderId: input.midtransOrderId },
+        data: {
+          status: "VERIFIED",
+          amount: new Prisma.Decimal(breakdown.grossAmount),
+          baseAmount: new Prisma.Decimal(breakdown.baseAmount),
+          feeRateBps: breakdown.feeRateBps,
+          feeAmount: new Prisma.Decimal(breakdown.feeAmount),
+          netAmount: new Prisma.Decimal(breakdown.ownerNetAmount),
+          paymentType: input.paymentType ?? undefined,
+          paidAt: settledAt,
+          settlementAt: settledAt,
+          verifiedAt: settledAt,
+        },
+      });
+      paymentId = existingPayment.id;
+    }
+
+    // Escrow H+1 (24 jam setelah pembayaran tagihan terkonfirmasi)
+    const payoutEligibleAt = new Date(settledAt.getTime() + 24 * 60 * 60 * 1000);
+    await recordIdempotentEscrowHoldInTx(tx, {
+      ownerId: invoice.property?.ownerId,
+      amount: breakdown.ownerNetAmount,
+      referenceId: invoice.id,
+      description: `Pembayaran tagihan sewa (${invoice.code || invoice.id.slice(0, 8)} · ${invoice.property?.name || "Properti"})`,
+      payoutEligibleAt,
+    });
+
+    const formattedOwnerAmount = `Rp ${breakdown.ownerNetAmount.toLocaleString("id-ID")}`;
+    const formattedPaidAmount = `Rp ${breakdown.grossAmount.toLocaleString("id-ID")}`;
+    const propertyName = invoice.property?.name || "Properti";
+    const tenantName = invoice.tenant?.fullName || "Penyewa";
+
+    if (tx.notification?.create) {
+      if (invoice.property?.ownerId) {
+        await tx.notification.create({
+          data: {
+            profileId: invoice.property.ownerId,
+            type: "PAYMENT",
+            title: "Tagihan Sewa Dibayar Online",
+            body: `${tenantName} melunasi tagihan ${invoice.code || ""} (${propertyName}) sebesar ${formattedOwnerAmount}. Dana masuk escrow H+1.`,
+            linkUrl: "/owner/wallet",
+          },
+        });
+      }
+      if (invoice.tenantId) {
+        await tx.notification.create({
+          data: {
+            profileId: invoice.tenantId,
+            type: "PAYMENT",
+            title: "Pembayaran Tagihan Berhasil",
+            body: `Tagihan ${invoice.code || ""} (${propertyName}) sebesar ${formattedPaidAmount} telah terverifikasi lunas.`,
+            linkUrl: "/tenant/bills",
+          },
+        });
+      }
+    }
+
+    await recordAuditLog({
+      tx,
+      action: "invoice.payment.settle",
+      entityType: "payment",
+      entityId: paymentId,
+      description: `Midtrans invoice payment settled for ${invoice.id} (${input.midtransOrderId})`,
+      metadata: {
+        invoiceId: invoice.id,
+        midtransOrderId: input.midtransOrderId,
+        amount: breakdown.grossAmount,
+        baseAmount: breakdown.baseAmount,
+        feeAmount: breakdown.feeAmount,
+        ownerNetAmount: breakdown.ownerNetAmount,
+        paymentType: input.paymentType,
+      },
+    });
+
+    const telegramInfo = invoice.property?.ownerId
+      ? {
+          ownerId: invoice.property.ownerId,
+          invoiceCode: invoice.code || invoice.id.slice(0, 8),
+          propertyName,
+          tenantName,
+          ownerNetAmount: breakdown.ownerNetAmount,
+        }
+      : null;
+
+    return { alreadySettled: false, invoiceId: invoice.id, telegramInfo };
+  }, { timeout: 20000, maxWait: 10000 });
+
+  if (!txResult.alreadySettled && txResult.telegramInfo && isTelegramConfigured()) {
+    try {
+      const ownerProfile = await prisma.profile.findUnique({
+        where: { id: txResult.telegramInfo.ownerId },
+        select: { telegramChatId: true },
+      });
+      if (ownerProfile?.telegramChatId) {
+        const formattedAmount = `Rp ${txResult.telegramInfo.ownerNetAmount.toLocaleString("id-ID")}`;
+        await sendTelegramMessage(
+          ownerProfile.telegramChatId,
+          `💰 <b>Tagihan Sewa Dibayar Online!</b>\n\n` +
+            `Invoice: <b>${txResult.telegramInfo.invoiceCode}</b>\n` +
+            `Properti: <b>${txResult.telegramInfo.propertyName}</b>\n` +
+            `Penyewa: <b>${txResult.telegramInfo.tenantName}</b>\n` +
+            `Nominal: <b>${formattedAmount}</b>\n\n` +
+            `Dana masuk ke <b>Saldo Tertahan (Escrow)</b> dan otomatis cair H+1.`
+        );
+      }
+    } catch (tgErr) {
+      console.warn("[settleInvoicePayment] Telegram notification failed:", tgErr);
+    }
+  }
+
+  return {
+    settled: true,
+    alreadySettled: txResult.alreadySettled,
+    invoiceId: txResult.invoiceId,
+  };
+}
+
+export async function failInvoicePayment(
+  invoiceId: string,
+  orderId: string,
+  status: string
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const payment = await tx.payment.findUnique({
+      where: { midtransOrderId: orderId },
+      select: { id: true, status: true },
+    });
+    if (payment && payment.status === "PENDING") {
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: { status: "FAILED", note: `Midtrans invoice transaction ${status}` },
+      });
+    }
+
+    await recordAuditLog({
+      tx,
+      action: "invoice.payment_failed",
+      entityType: "invoice",
+      entityId: invoiceId,
+      description: `Invoice payment failed for ${invoiceId} (${status})`,
+      metadata: { invoiceId, orderId, status },
+    });
   }, { timeout: 20000, maxWait: 10000 });
 }
 

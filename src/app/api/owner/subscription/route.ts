@@ -255,12 +255,16 @@ export const POST = withApi(async (request: Request) => {
       throw error;
     }
 
-    // Catat record Payment dengan status PENDING
+    // Catat record Payment dengan status PENDING (langganan SaaS 0% komisi service fee)
     await prisma.payment.create({
       data: {
         method: "MIDTRANS",
         status: "PENDING",
         amount: new Prisma.Decimal(priceMonthly),
+        baseAmount: new Prisma.Decimal(priceMonthly),
+        feeRateBps: 0,
+        feeAmount: new Prisma.Decimal(0),
+        netAmount: new Prisma.Decimal(0),
         reference: orderId,
         midtransOrderId: orderId,
         snapToken: snapResult.token,

@@ -1,96 +1,154 @@
-import { getAuthContext } from "@/server/auth";
-import { parseJson, successResponse, withApi, ApiError } from "@/server/http";
-import { getBooking } from "@/server/booking-service";
-import { createSnapTransaction, getMidtransConfig } from "@/server/midtrans";
-import { bookings as staticBookings } from "@/lib/data/entities";
-import { prisma } from "@/lib/prisma";
-import { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
+import { requireUser } from "@/server/auth";
+import { parseJson, successResponse, withApi, ApiError } from "@/server/http";
+import { prisma } from "@/lib/prisma";
+import { bookingIdentifierWhere } from "@/server/booking-identifier";
+import { createSnapTransaction, getMidtransConfig } from "@/server/midtrans";
+import {
+  buildMidtransOrderId,
+  calculateServiceFeeBreakdown,
+  type OnlineRentalKind,
+} from "@/lib/platform-fee";
 
-const chargeSchema = z.object({
-  bookingId: z.string().min(1, "Booking ID is required"),
-  returnUrl: z.string().optional(),
-});
+const chargeSchema = z
+  .object({
+    bookingId: z.string().trim().min(1).optional(),
+    invoiceId: z.string().trim().min(1).optional(),
+    returnUrl: z.string().optional(),
+  })
+  .refine((data) => Boolean(data.bookingId || data.invoiceId), {
+    message: "Booking ID atau Invoice ID wajib diisi.",
+  });
+
+type CheckoutTarget = {
+  kind: OnlineRentalKind;
+  targetId: string;
+  orderId: string;
+  baseAmount: number;
+  itemId: string;
+  itemLabel: string;
+  customer: {
+    first_name: string;
+    email: string;
+    phone?: string;
+  };
+  bookingId?: string;
+  invoiceId?: string;
+};
 
 export const POST = withApi(async (request: Request) => {
-  const auth = await getAuthContext();
+  const { profile } = await requireUser();
   const input = await parseJson(request, chargeSchema);
 
-  let bookingData: {
-    id: string;
-    code?: string;
-    property: { name: string };
-    roomTypeId: string;
-    applicant: { fullName?: string | null; email?: string | null; phone?: string | null };
-    monthlyPriceSnapshot: number;
-    depositSnapshot: number | null;
-    status: string;
-  };
+  let target: CheckoutTarget;
 
-  const staticBooking = staticBookings.find(
-    (booking) => booking.id.toLowerCase() === input.bookingId.toLowerCase(),
-  );
-  if (staticBooking) {
-    bookingData = {
-      id: staticBooking.id,
-      code: staticBooking.id,
-      property: { name: staticBooking.propertyName },
-      roomTypeId: staticBooking.roomId,
-      applicant: {
-        fullName: auth?.profile.fullName || staticBooking.applicantName || "Tester Midtrans",
-        email: auth?.profile.email || staticBooking.applicantEmail || "tester@ngekost.id",
-        phone: auth?.profile.phone || staticBooking.applicantPhone || "081234567890",
+  if (input.invoiceId) {
+    const invoice = await prisma.invoice.findFirst({
+      where: {
+        OR: [{ id: input.invoiceId }, { code: input.invoiceId }],
       },
-      monthlyPriceSnapshot: staticBooking.monthlyPrice,
-      depositSnapshot: staticBooking.usesDp ? Math.round(staticBooking.monthlyPrice * 0.35) : null,
-      status: "APPROVED_AWAITING_PAYMENT",
+      include: {
+        tenant: { select: { id: true, fullName: true, email: true, phone: true } },
+        property: { select: { name: true, ownerId: true } },
+      },
+    });
+
+    if (!invoice) {
+      throw new ApiError(404, "INVOICE_NOT_FOUND", "Tagihan sewa tidak ditemukan.");
+    }
+
+    if (profile.role !== "ADMIN" && invoice.tenantId !== profile.id) {
+      throw new ApiError(403, "FORBIDDEN", "Anda tidak memiliki akses untuk membayar tagihan ini.");
+    }
+
+    if (invoice.status === "PAID") {
+      throw new ApiError(400, "ALREADY_PAID", "Tagihan ini sudah berstatus lunas.");
+    }
+    if (invoice.status === "CANCELLED") {
+      throw new ApiError(400, "INVALID_INVOICE_STATUS", "Tagihan yang sudah dibatalkan tidak dapat dibayar.");
+    }
+
+    target = {
+      kind: "INVOICE_ONLINE",
+      targetId: invoice.id,
+      orderId: buildMidtransOrderId("INVOICE", invoice.id),
+      baseAmount: Math.max(0, Math.round(Number(invoice.amount || 0))),
+      itemId: invoice.id,
+      itemLabel: `Tagihan ${invoice.property?.name || "Kost"}`,
+      customer: {
+        first_name: invoice.tenant?.fullName || profile.fullName || "Penyewa",
+        email: invoice.tenant?.email || profile.email || "customer@ngekost.id",
+        phone: invoice.tenant?.phone || profile.phone || undefined,
+      },
+      invoiceId: invoice.id,
     };
   } else {
-    if (!auth) throw new ApiError(401, "UNAUTHENTICATED", "Please sign in first to pay for this booking.");
-    const dbBooking = await getBooking(auth.profile, input.bookingId);
-    bookingData = {
-      id: dbBooking.id,
-      code: dbBooking.code,
-      property: { name: dbBooking.property.name },
-      roomTypeId: dbBooking.roomTypeId,
-      applicant: {
-        fullName: dbBooking.applicant.fullName,
-        email: dbBooking.applicant.email,
-        phone: dbBooking.applicant.phone,
+    const bookingIdOrCode = input.bookingId!;
+    const booking = await prisma.booking.findFirst({
+      where: bookingIdentifierWhere(bookingIdOrCode),
+      include: {
+        applicant: { select: { id: true, fullName: true, email: true, phone: true } },
+        property: { select: { name: true, ownerId: true } },
       },
-      monthlyPriceSnapshot: Number(dbBooking.monthlyPriceSnapshot),
-      depositSnapshot: dbBooking.depositSnapshot !== null ? Number(dbBooking.depositSnapshot) : null,
-      status: dbBooking.status,
+    });
+
+    if (!booking) {
+      throw new ApiError(404, "BOOKING_NOT_FOUND", "Data pengajuan sewa tidak ditemukan.");
+    }
+
+    if (
+      profile.role !== "ADMIN" &&
+      booking.applicantId !== profile.id &&
+      booking.property?.ownerId !== profile.id
+    ) {
+      throw new ApiError(403, "FORBIDDEN", "Anda tidak memiliki akses ke booking ini.");
+    }
+
+    if (profile.role !== "ADMIN" && booking.applicantId !== profile.id) {
+      throw new ApiError(403, "FORBIDDEN", "Hanya penyewa pengaju yang dapat melakukan pembayaran booking ini.");
+    }
+
+    if (booking.status !== "APPROVED_AWAITING_PAYMENT") {
+      if (booking.status === "PENDING") {
+        throw new ApiError(
+          400,
+          "PENDING_APPROVAL",
+          "Pengajuan booking ini masih menunggu persetujuan dari pemilik kos. Pembayaran baru dapat diproses setelah disetujui."
+        );
+      }
+      if (booking.status === "ACTIVE") {
+        throw new ApiError(400, "ALREADY_PAID", "Booking ini sudah berstatus aktif / lunas.");
+      }
+      throw new ApiError(
+        400,
+        "INVALID_BOOKING_STATUS",
+        `Booking dengan status ${booking.status} tidak dapat diproses pembayarannya.`
+      );
+    }
+
+    const baseAmount =
+      booking.depositSnapshot !== null && booking.depositSnapshot !== undefined
+        ? Number(booking.depositSnapshot)
+        : Number(booking.monthlyPriceSnapshot);
+
+    target = {
+      kind: "BOOKING_ONLINE",
+      targetId: booking.id,
+      orderId: buildMidtransOrderId("BOOKING", booking.code || booking.id.slice(0, 8)),
+      baseAmount: Math.max(0, Math.round(baseAmount)),
+      itemId: booking.roomTypeId,
+      itemLabel: `Sewa ${booking.property?.name || "Kost"}`,
+      customer: {
+        first_name: booking.applicant?.fullName || profile.fullName || "Penyewa",
+        email: booking.applicant?.email || profile.email || "customer@ngekost.id",
+        phone: booking.applicant?.phone || profile.phone || undefined,
+      },
+      bookingId: booking.id,
     };
   }
 
-  // Periksa apakah status booking dapat dibayar — wajib APPROVED_AWAITING_PAYMENT (persetujuan pemilik)
-  if (bookingData.status !== "APPROVED_AWAITING_PAYMENT") {
-    if (bookingData.status === "PENDING") {
-      throw new ApiError(
-        400,
-        "PENDING_APPROVAL",
-        "Pengajuan booking ini masih menunggu persetujuan dari pemilik kos. Pembayaran baru dapat diproses setelah disetujui."
-      );
-    }
-    if (bookingData.status === "ACTIVE") {
-      throw new ApiError(
-        400,
-        "ALREADY_PAID",
-        "Booking ini sudah berstatus aktif / lunas."
-      );
-    }
-    throw new ApiError(
-      400,
-      "INVALID_BOOKING_STATUS",
-      `Booking dengan status ${bookingData.status} tidak dapat diproses pembayarannya.`
-    );
-  }
-
-  const amount = bookingData.depositSnapshot
-    ? Number(bookingData.depositSnapshot)
-    : Number(bookingData.monthlyPriceSnapshot);
-
+  const breakdown = calculateServiceFeeBreakdown(target.baseAmount, target.kind);
   const config = getMidtransConfig();
 
   if (!config.isConfigured) {
@@ -98,8 +156,11 @@ export const POST = withApi(async (request: Request) => {
       isConfigured: false,
       message:
         "MIDTRANS_SERVER_KEY is not set in the environment variables (.env.local). Add the key from the Midtrans Sandbox/Production dashboard.",
-      bookingId: bookingData.id,
-      grossAmount: amount,
+      ...(target.bookingId ? { bookingId: target.bookingId } : { invoiceId: target.invoiceId }),
+      baseAmount: breakdown.baseAmount,
+      feeRateBps: breakdown.feeRateBps,
+      feeAmount: breakdown.feeAmount,
+      grossAmount: breakdown.grossAmount,
       token: null,
       redirectUrl: null,
       clientKey: config.clientKey || null,
@@ -107,68 +168,79 @@ export const POST = withApi(async (request: Request) => {
     });
   }
 
-  // Buat order ID unik untuk Midtrans: BOOK-{code}-{timestamp}
-  const orderId = `BOOK-${bookingData.code || bookingData.id.slice(0, 8)}-${Date.now()}`;
+  const itemDetails: Array<{ id: string; name: string; price: number; quantity: number }> = [
+    {
+      id: target.itemId,
+      name: target.itemLabel.slice(0, 50),
+      price: breakdown.baseAmount,
+      quantity: 1,
+    },
+  ];
+  if (breakdown.feeAmount > 0) {
+    itemDetails.push({
+      id: "platform-service-fee",
+      name: "Biaya Layanan Platform (1,5%)",
+      price: breakdown.feeAmount,
+      quantity: 1,
+    });
+  }
 
   let snapResult;
   try {
     snapResult = await createSnapTransaction({
-      orderId,
-      grossAmount: amount,
-      customerDetails: {
-        first_name: bookingData.applicant.fullName || "Penyewa",
-        email: bookingData.applicant.email || "customer@ngekost.id",
-        phone: bookingData.applicant.phone || undefined,
-      },
-      itemDetails: [
-        {
-          id: bookingData.roomTypeId,
-          name: `Sewa ${bookingData.property.name}`.slice(0, 50),
-          price: Math.round(amount),
-          quantity: 1,
-        },
-      ],
+      orderId: target.orderId,
+      grossAmount: breakdown.grossAmount,
+      customerDetails: target.customer,
+      itemDetails,
       callbacks: input.returnUrl ? { finish: input.returnUrl } : undefined,
     });
   } catch (error) {
     if (error instanceof TypeError && error.message === "fetch failed") {
-      throw new ApiError(503, "PAYMENT_GATEWAY_UNAVAILABLE", "Tidak dapat terhubung ke Midtrans. Periksa koneksi server, lalu coba lagi.");
+      throw new ApiError(
+        503,
+        "PAYMENT_GATEWAY_UNAVAILABLE",
+        "Tidak dapat terhubung ke Midtrans. Periksa koneksi server, lalu coba lagi."
+      );
     }
     throw error;
   }
 
-  // Simpan record Payment dengan status PENDING sebelum mengarahkan pengguna ke Midtrans
-  if (!staticBooking) {
-    try {
-      await prisma.payment.upsert({
-        where: { midtransOrderId: orderId },
-        update: {
-          snapToken: snapResult.token,
-          status: "PENDING",
-          amount: new Prisma.Decimal(Math.round(amount)),
-        },
-        create: {
-          bookingId: bookingData.id,
-          method: "MIDTRANS",
-          status: "PENDING",
-          amount: new Prisma.Decimal(Math.round(amount)),
-          reference: orderId,
-          midtransOrderId: orderId,
-          snapToken: snapResult.token,
-          recordedById: auth?.profile.id,
-        },
-      });
-    } catch (dbErr) {
-      // Graceful fallback bila tabel payments belum memiliki kolom midtrans_order_id/booking_id
-      console.warn("[Charge] Payment upsert bypassed due to pending migration drift:", dbErr);
-    }
-  }
+  await prisma.payment.upsert({
+    where: { midtransOrderId: target.orderId },
+    update: {
+      snapToken: snapResult.token,
+      status: "PENDING",
+      amount: new Prisma.Decimal(breakdown.grossAmount),
+      baseAmount: new Prisma.Decimal(breakdown.baseAmount),
+      feeRateBps: breakdown.feeRateBps,
+      feeAmount: new Prisma.Decimal(breakdown.feeAmount),
+      netAmount: new Prisma.Decimal(breakdown.ownerNetAmount),
+    },
+    create: {
+      ...(target.bookingId ? { bookingId: target.bookingId } : {}),
+      ...(target.invoiceId ? { invoiceId: target.invoiceId } : {}),
+      method: "MIDTRANS",
+      status: "PENDING",
+      amount: new Prisma.Decimal(breakdown.grossAmount),
+      baseAmount: new Prisma.Decimal(breakdown.baseAmount),
+      feeRateBps: breakdown.feeRateBps,
+      feeAmount: new Prisma.Decimal(breakdown.feeAmount),
+      netAmount: new Prisma.Decimal(breakdown.ownerNetAmount),
+      reference: target.orderId,
+      midtransOrderId: target.orderId,
+      snapToken: snapResult.token,
+      recordedById: profile.id,
+    },
+  });
 
   return successResponse({
     isConfigured: true,
-    bookingId: bookingData.id,
-    orderId,
-    grossAmount: amount,
+    ...(target.bookingId ? { bookingId: target.bookingId } : { invoiceId: target.invoiceId }),
+    orderId: target.orderId,
+    baseAmount: breakdown.baseAmount,
+    feeRateBps: breakdown.feeRateBps,
+    feeAmount: breakdown.feeAmount,
+    grossAmount: breakdown.grossAmount,
     token: snapResult.token,
     redirectUrl: snapResult.redirect_url,
     clientKey: config.clientKey,

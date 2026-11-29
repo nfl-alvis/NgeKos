@@ -66,7 +66,22 @@ export async function updateInvoice(profile: Profile, id: string, status: Extrac
     if (profile.role !== "ADMIN" && invoice.property.ownerId !== profile.id) throw new ApiError(403, "FORBIDDEN", "This invoice does not belong to your property");
     if (["PAID", "CANCELLED"].includes(invoice.status)) throw new ApiError(409, "INVOICE_FINAL", "This invoice is already final");
     if (status === "PAID") {
-      await tx.payment.create({ data: { invoiceId: id, recordedById: profile.id, method: "MANUAL", status: "VERIFIED", amount: invoice.amount, note, paidAt: new Date(), verifiedAt: new Date() } });
+      await tx.payment.create({
+        data: {
+          invoiceId: id,
+          recordedById: profile.id,
+          method: "MANUAL",
+          status: "VERIFIED",
+          amount: invoice.amount,
+          baseAmount: invoice.amount,
+          feeRateBps: 0,
+          feeAmount: 0,
+          netAmount: invoice.amount,
+          note,
+          paidAt: new Date(),
+          verifiedAt: new Date(),
+        },
+      });
     }
     const updated = await tx.invoice.update({ where: { id }, data: { status, notes: note ?? invoice.notes, ...(status === "PAID" ? { paidAt: new Date() } : {}), ...(status === "ISSUED" ? { issuedAt: new Date() } : {}) } });
     return { ...updated, amount: Number(updated.amount) };

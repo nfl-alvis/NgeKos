@@ -24,6 +24,12 @@ const h = vi.hoisted(() => {
     update: vi.fn(),
   };
 
+  const mockInvoice = {
+    findFirst: vi.fn(),
+    findUnique: vi.fn(),
+    update: vi.fn(),
+  };
+
   const mockPayment = {
     findUnique: vi.fn(),
     findMany: vi.fn(),
@@ -76,6 +82,7 @@ const h = vi.hoisted(() => {
 
   const prismaModels = {
     booking: mockBooking,
+    invoice: mockInvoice,
     payment: mockPayment,
     roomUnit: mockRoomUnit,
     subscription: mockSubscription,
@@ -91,6 +98,7 @@ const h = vi.hoisted(() => {
     store,
     prismaModels,
     mockBooking,
+    mockInvoice,
     mockPayment,
     mockRoomUnit,
     mockSubscription,
@@ -137,6 +145,7 @@ import {
   verifyMidtransNotification,
   type MidtransNotificationPayload,
 } from "@/server/midtrans";
+import { POST as chargePOST } from "@/app/api/payments/midtrans/charge/route";
 import { POST as webhookPOST } from "@/app/api/payments/midtrans/webhook/route";
 import { POST as statusPOST } from "@/app/api/payments/midtrans/status/route";
 import { POST as simulatePOST } from "@/app/api/payments/simulate/route";
@@ -448,10 +457,10 @@ describe("Midtrans Sandbox Staging Integration & Secure Demo Mode", () => {
       expect(h.mockPayment.create).not.toHaveBeenCalled();
     });
 
-    it("settles booking atomically and writes audit log upon settlement", async () => {
+    it("settles booking atomically, persists 1.5% service fee, and writes audit log upon settlement", async () => {
       const orderId = `BOOK-${TEST_BOOKING_ID}-1730000000`;
       const statusCode = "200";
-      const amount = "2500000.00";
+      const amount = "2537500.00";
       const signatureKey = calculateSignature(orderId, statusCode, amount);
 
       h.mockBooking.findFirst.mockResolvedValue({
@@ -467,6 +476,8 @@ describe("Midtrans Sandbox Staging Integration & Secure Demo Mode", () => {
         propertyId: "prop-1",
         roomTypeId: "rt-1",
         applicantId: TEST_USER_ID,
+        monthlyPriceSnapshot: new Prisma.Decimal(2500000),
+        depositSnapshot: null,
       });
 
       h.mockRoomUnit.update.mockResolvedValue({});
@@ -511,6 +522,7 @@ describe("Midtrans Sandbox Staging Integration & Secure Demo Mode", () => {
             bookingId: TEST_BOOKING_ID,
             status: "VERIFIED",
             midtransOrderId: orderId,
+            feeRateBps: 150,
           }),
         })
       );
@@ -522,6 +534,103 @@ describe("Midtrans Sandbox Staging Integration & Secure Demo Mode", () => {
           }),
         })
       );
+    });
+
+    it("rejects BOOK-* webhook when paid gross_amount omits the 1.5% service fee (400)", async () => {
+      const orderId = `BOOK-${TEST_BOOKING_ID}-1730000000`;
+      const statusCode = "200";
+      const missingFeeAmount = "2500000.00";
+      const signatureKey = calculateSignature(orderId, statusCode, missingFeeAmount);
+
+      h.mockBooking.findFirst.mockResolvedValue({
+        id: TEST_BOOKING_ID,
+        depositSnapshot: null,
+        monthlyPriceSnapshot: new Prisma.Decimal(2500000),
+      });
+      h.mockPayment.findUnique.mockResolvedValue(null);
+
+      const req = new Request("http://localhost:3000/api/payments/midtrans/webhook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          order_id: orderId,
+          status_code: statusCode,
+          gross_amount: missingFeeAmount,
+          signature_key: signatureKey,
+          transaction_status: "settlement",
+        }),
+      });
+
+      const res = await webhookPOST(req);
+      expect(res.status).toBe(400);
+      expect(h.mockPayment.create).not.toHaveBeenCalled();
+    });
+
+    it("settles recurring invoice payment (INV-*) with 1.5% fee and H+1 escrow hold", async () => {
+      const INVOICE_ID = "99999999-9999-4999-8999-999999999999";
+      const orderId = `INV-${INVOICE_ID}-1730000000`;
+      const statusCode = "200";
+      const grossAmount = "1015000.00";
+      const signatureKey = calculateSignature(orderId, statusCode, grossAmount);
+
+      h.mockInvoice.findFirst.mockResolvedValue({
+        id: INVOICE_ID,
+        code: "INV-2611-TEST",
+        amount: new Prisma.Decimal(1_000_000),
+      });
+      h.mockInvoice.findUnique.mockResolvedValue({
+        id: INVOICE_ID,
+        code: "INV-2611-TEST",
+        status: "ISSUED",
+        amount: new Prisma.Decimal(1_000_000),
+        tenantId: TEST_USER_ID,
+        propertyId: "prop-1",
+        tenant: { fullName: "Budi Santoso" },
+        property: { ownerId: TEST_OWNER_ID, name: "Kost Melati" },
+      });
+      h.mockPayment.findUnique.mockResolvedValue({
+        id: "pay-inv-pending",
+        status: "PENDING",
+        amount: new Prisma.Decimal(1_015_000),
+        baseAmount: new Prisma.Decimal(1_000_000),
+        feeRateBps: 150,
+        feeAmount: new Prisma.Decimal(15_000),
+        netAmount: new Prisma.Decimal(1_000_000),
+      });
+      h.mockInvoice.update.mockResolvedValue({ id: INVOICE_ID, status: "PAID" });
+      h.mockPayment.update.mockResolvedValue({ id: "pay-inv-pending", status: "VERIFIED" });
+      h.mockWallet.findUnique.mockResolvedValue({ id: "wallet-owner-1", balance: 0, heldBalance: 0 });
+      h.mockWalletTransaction.findFirst.mockResolvedValue(null);
+      h.mockWallet.update.mockResolvedValue({ id: "wallet-owner-1", heldBalance: 1_000_000 });
+      h.mockWalletTransaction.create.mockResolvedValue({ id: "wtx-inv-1" });
+      h.mockNotification.create.mockResolvedValue({ id: "notif-1" });
+      h.mockAuditLog.create.mockResolvedValue({ id: "audit-inv-1" });
+
+      const req = new Request("http://localhost:3000/api/payments/midtrans/webhook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          order_id: orderId,
+          status_code: statusCode,
+          gross_amount: grossAmount,
+          signature_key: signatureKey,
+          transaction_status: "settlement",
+          payment_type: "qris",
+        }),
+      });
+
+      const res = await webhookPOST(req);
+      expect(res.status).toBe(200);
+      expect(h.mockInvoice.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: INVOICE_ID },
+          data: expect.objectContaining({ status: "PAID" }),
+        })
+      );
+      expect(h.mockWallet.update).toHaveBeenCalledWith({
+        where: { id: "wallet-owner-1" },
+        data: { heldBalance: { increment: 1_000_000 } },
+      });
     });
 
     it("settles subscription payment (SUB-*) atomically and activates owner plan", async () => {
@@ -599,7 +708,7 @@ describe("Midtrans Sandbox Staging Integration & Secure Demo Mode", () => {
     it("idempotency: replaying settlement webhook returns 200 without duplicate creation", async () => {
       const orderId = `BOOK-${TEST_BOOKING_ID}-1730000000`;
       const statusCode = "200";
-      const amount = "2500000.00";
+      const amount = "2537500.00";
       const signatureKey = calculateSignature(orderId, statusCode, amount);
 
       h.mockBooking.findFirst.mockResolvedValue({
@@ -607,6 +716,7 @@ describe("Midtrans Sandbox Staging Integration & Secure Demo Mode", () => {
         depositSnapshot: null,
         monthlyPriceSnapshot: new Prisma.Decimal(2500000),
       });
+      h.mockPayment.findUnique.mockResolvedValue(null);
 
       // Booking is already ACTIVE
       h.mockBooking.findUnique.mockResolvedValue({
@@ -897,7 +1007,7 @@ describe("Midtrans Sandbox Staging Integration & Secure Demo Mode", () => {
           status_message: "Success",
           transaction_id: "tx-dp-123",
           order_id: orderId,
-          gross_amount: "850000.00",
+          gross_amount: "862750.00",
           payment_type: "qris",
           transaction_status: "settlement",
         }),
@@ -977,6 +1087,143 @@ describe("Midtrans Sandbox Staging Integration & Secure Demo Mode", () => {
             profileId: TEST_USER_ID,
             type: "PAYMENT",
             linkUrl: `/dashboard/bookings/${TEST_BOOKING_ID}`,
+          }),
+        })
+      );
+    });
+  });
+
+  // =========================================================================
+  // 8. MIDTRANS CHARGE API (BOOKING + INVOICE + FEE ITEMIZATION)
+  // =========================================================================
+  describe("8. Snap Charge API (/api/payments/midtrans/charge)", () => {
+    it("rejects unauthenticated requests with 401 without static booking bypass", async () => {
+      const req = new Request("http://localhost:3000/api/payments/midtrans/charge", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "http://localhost:3000",
+        },
+        body: JSON.stringify({ bookingId: TEST_BOOKING_ID }),
+      });
+
+      const res = await chargePOST(req);
+      expect(res.status).toBe(401);
+    });
+
+    it("charges booking with itemized 1.5% service fee and persists fee breakdown", async () => {
+      await loginAs({
+        id: TEST_USER_ID,
+        email: "seeker@ngekost.id",
+        role: "seeker",
+        fullName: "Penyewa Asli",
+      });
+
+      h.mockBooking.findFirst.mockResolvedValue({
+        id: TEST_BOOKING_ID,
+        code: "BK-CHARGE-1",
+        status: "APPROVED_AWAITING_PAYMENT",
+        applicantId: TEST_USER_ID,
+        roomTypeId: "rt-1",
+        monthlyPriceSnapshot: new Prisma.Decimal(2_000_000),
+        depositSnapshot: null,
+        applicant: { fullName: "Penyewa Asli", email: "seeker@ngekost.id", phone: "08123456" },
+        property: { name: "Kost Melati" },
+        roomType: { name: "Deluxe" },
+      });
+
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          token: "snap-token-booking",
+          redirect_url: "https://app.sandbox.midtrans.com/snap/v2/vtweb/snap-token-booking",
+        }),
+      });
+      global.fetch = fetchMock;
+      h.mockPayment.upsert.mockResolvedValue({ id: "pay-charge-book" });
+
+      const req = new Request("http://localhost:3000/api/payments/midtrans/charge", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "http://localhost:3000",
+        },
+        body: JSON.stringify({ bookingId: TEST_BOOKING_ID }),
+      });
+
+      const res = await chargePOST(req);
+      const json = await res.json();
+      expect(res.status).toBe(200);
+      expect(json.data.baseAmount).toBe(2_000_000);
+      expect(json.data.feeAmount).toBe(30_000);
+      expect(json.data.feeRateBps).toBe(150);
+      expect(json.data.grossAmount).toBe(2_030_000);
+
+      const snapBody = JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string);
+      expect(snapBody.transaction_details.gross_amount).toBe(2_030_000);
+      expect(snapBody.item_details).toHaveLength(2);
+      expect(snapBody.item_details[0].price).toBe(2_000_000);
+      expect(snapBody.item_details[1].price).toBe(30_000);
+
+      expect(h.mockPayment.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({
+            bookingId: TEST_BOOKING_ID,
+            feeRateBps: 150,
+          }),
+        })
+      );
+    });
+
+    it("charges unpaid invoice via Midtrans with INV-* orderId and 1.5% service fee", async () => {
+      await loginAs({
+        id: TEST_USER_ID,
+        email: "seeker@ngekost.id",
+        role: "seeker",
+        fullName: "Penyewa Asli",
+      });
+
+      const INVOICE_ID = "99999999-9999-4999-8999-999999999999";
+      h.mockInvoice.findFirst.mockResolvedValue({
+        id: INVOICE_ID,
+        code: "INV-2611-01",
+        status: "ISSUED",
+        tenantId: TEST_USER_ID,
+        amount: new Prisma.Decimal(1_200_000),
+        tenant: { fullName: "Penyewa Asli", email: "seeker@ngekost.id", phone: "08123456" },
+        property: { name: "Kost Melati" },
+      });
+
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          token: "snap-token-invoice",
+          redirect_url: "https://app.sandbox.midtrans.com/snap/v2/vtweb/snap-token-invoice",
+        }),
+      });
+      h.mockPayment.upsert.mockResolvedValue({ id: "pay-charge-inv" });
+
+      const req = new Request("http://localhost:3000/api/payments/midtrans/charge", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "http://localhost:3000",
+        },
+        body: JSON.stringify({ invoiceId: INVOICE_ID }),
+      });
+
+      const res = await chargePOST(req);
+      const json = await res.json();
+      expect(res.status).toBe(200);
+      expect(json.data.orderId).toMatch(new RegExp(`^INV-${INVOICE_ID}-`));
+      expect(json.data.baseAmount).toBe(1_200_000);
+      expect(json.data.feeAmount).toBe(18_000);
+      expect(json.data.grossAmount).toBe(1_218_000);
+      expect(h.mockPayment.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({
+            invoiceId: INVOICE_ID,
+            feeRateBps: 150,
           }),
         })
       );

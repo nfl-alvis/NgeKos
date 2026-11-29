@@ -1,11 +1,14 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, Suspense } from "react";
 import { useLocale, useTranslations } from "next-intl";
+import { useSearchParams } from "next/navigation";
 import Image from "next/image";
 import {
   AlertCircle,
+  ArrowUpRight,
   CheckCircle2,
+  Loader2,
   LogIn,
   Receipt,
   RefreshCw,
@@ -13,6 +16,8 @@ import {
 } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatIDR, cn } from "@/lib/utils";
+import { calculateServiceFeeBreakdown } from "@/lib/platform-fee";
+import { toast } from "@/hooks/use-toast";
 import UserDashboardShell from "@/components/dashboard/UserDashboardShell";
 import { DashSection } from "@/components/dashboard/DashSection";
 import { getKosImage } from "@/lib/kosImages";
@@ -79,9 +84,10 @@ type ApiBooking = {
   };
 };
 
-export default function TenantBillsPage() {
+function TenantBillsContent() {
   const t = useTranslations("tenantPages.bills");
   const locale = useLocale();
+  const searchParams = useSearchParams();
   const { user, ready } = useSession();
 
   const [isFetching, setIsFetching] = useState(true);
@@ -93,12 +99,113 @@ export default function TenantBillsPage() {
 
   const [selectedInvoice, setSelectedInvoice] = useState<ApiInvoice | null>(null);
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
+  const [payingOnline, setPayingOnline] = useState(false);
+  const [checkingInvoiceStatus, setCheckingInvoiceStatus] = useState(false);
 
   const handleRefresh = useCallback(() => {
     setIsFetching(true);
     setErrorMessage(null);
     setRefreshKey((k) => k + 1);
   }, []);
+
+  useEffect(() => {
+    if (!ready || !user) return;
+    const returnInvoiceId = searchParams.get("invoice_id");
+    const orderId = searchParams.get("order_id");
+    const hasReturn = searchParams.has("payment_return") || searchParams.has("transaction_status");
+    if (!hasReturn && !orderId && !returnInvoiceId) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/payments/midtrans/status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(orderId ? { orderId } : {}),
+            ...(returnInvoiceId ? { invoiceId: returnInvoiceId } : {}),
+          }),
+        });
+        if (!cancelled && res.ok) {
+          const json = await res.json();
+          if (json?.data?.settled) {
+            toast.success(
+              locale === "id"
+                ? "Pembayaran tagihan berhasil dikonfirmasi!"
+                : "Invoice payment confirmed!"
+            );
+            handleRefresh();
+          }
+        }
+      } catch {
+        // Ignore transient verification errors on page return
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, user, searchParams, locale, handleRefresh]);
+
+  const handlePayOnline = async (inv: ApiInvoice) => {
+    setPayingOnline(true);
+    try {
+      const returnUrl = new URL(window.location.href);
+      returnUrl.search = `?payment_return=1&invoice_id=${encodeURIComponent(inv.id)}`;
+      const res = await fetch("/api/payments/midtrans/charge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invoiceId: inv.id,
+          returnUrl: returnUrl.toString(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json?.error?.message || "Gagal memulai pembayaran Midtrans.");
+      }
+      if (!json?.data?.isConfigured || !json?.data?.redirectUrl) {
+        throw new Error(
+          locale === "id"
+            ? "Layanan Midtrans belum tersedia untuk pembayaran otomatis saat ini."
+            : "Online Midtrans checkout is currently unavailable."
+        );
+      }
+      window.location.assign(json.data.redirectUrl);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal memproses pembayaran.");
+      setPayingOnline(false);
+    }
+  };
+
+  const handleCheckInvoicePayment = async (inv: ApiInvoice) => {
+    setCheckingInvoiceStatus(true);
+    try {
+      const res = await fetch("/api/payments/midtrans/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invoiceId: inv.id }),
+      });
+      const json = await res.json();
+      if (res.ok && json?.data?.settled) {
+        toast.success(
+          locale === "id" ? "Pembayaran tagihan telah lunas!" : "Invoice payment verified!"
+        );
+        setPaymentDialogOpen(false);
+        handleRefresh();
+      } else {
+        toast.info(
+          locale === "id"
+            ? "Pembayaran belum terkonfirmasi. Jika baru membayar, tunggu beberapa detik lalu periksa ulang."
+            : "Payment is not settled yet. Please wait a few seconds and retry."
+        );
+      }
+    } catch {
+      toast.error(locale === "id" ? "Gagal memeriksa status pembayaran." : "Failed to check status.");
+    } finally {
+      setCheckingInvoiceStatus(false);
+    }
+  };
 
   useEffect(() => {
     if (!ready || !user) return;
@@ -403,15 +510,31 @@ export default function TenantBillsPage() {
                       <p className="shrink-0 text-sm font-semibold tabular-nums text-nk-text">
                         {formatIDR(inv.amount)}
                       </p>
-                      <div className="w-28 shrink-0 text-right flex items-center justify-end gap-1.5">
+                      <div className="w-36 shrink-0 text-right flex items-center justify-end gap-2">
                         {paid ? (
                           <StatusBadge color="green">{t("paid")}</StatusBadge>
-                        ) : inv.status === "OVERDUE" ? (
-                          <StatusBadge color="red">
-                            {locale === "id" ? "Jatuh Tempo" : "Overdue"}
-                          </StatusBadge>
                         ) : (
-                          <StatusBadge color="yellow">{t("unpaid")}</StatusBadge>
+                          <>
+                            {inv.status === "OVERDUE" ? (
+                              <StatusBadge color="red">
+                                {locale === "id" ? "Jatuh Tempo" : "Overdue"}
+                              </StatusBadge>
+                            ) : (
+                              <StatusBadge color="yellow">{t("unpaid")}</StatusBadge>
+                            )}
+                            {inv.status !== "CANCELLED" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedInvoice(inv);
+                                  setPaymentDialogOpen(true);
+                                }}
+                                className="rounded-md bg-nk-accent px-2.5 py-1 text-xs font-medium text-nk-text-inverse transition hover:opacity-90"
+                              >
+                                {locale === "id" ? "Bayar" : "Pay"}
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -437,66 +560,99 @@ export default function TenantBillsPage() {
             </DialogDescription>
           </DialogHeader>
 
-          {selectedInvoice && (
-            <div className="space-y-4 py-2 text-sm">
-              <div className="rounded-lg bg-nk-section p-4 space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-nk-text-muted">{locale === "id" ? "No. Tagihan" : "Invoice No"}</span>
-                  <span className="font-mono font-medium text-nk-text">{selectedInvoice.code || selectedInvoice.id}</span>
+          {selectedInvoice && (() => {
+            const breakdown = calculateServiceFeeBreakdown(selectedInvoice.amount, "INVOICE_ONLINE");
+            return (
+              <div className="space-y-4 py-2 text-sm">
+                <div className="rounded-lg bg-nk-section p-4 space-y-2">
+                  <div className="flex justify-between">
+                    <span className="text-nk-text-muted">{locale === "id" ? "No. Tagihan" : "Invoice No"}</span>
+                    <span className="font-mono font-medium text-nk-text">{selectedInvoice.code || selectedInvoice.id}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-nk-text-muted">{locale === "id" ? "Periode" : "Period"}</span>
+                    <span className="font-medium text-nk-text">{getPeriodLabel(selectedInvoice)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-nk-text-muted">{locale === "id" ? "Properti" : "Property"}</span>
+                    <span className="font-medium text-nk-text">
+                      {selectedInvoice.property?.name || propertyName}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-nk-text-muted">{t("dueDate")}</span>
+                    <span className="font-medium text-nk-text">{fmt(selectedInvoice.dueDate)}</span>
+                  </div>
+                  <div className="border-t border-nk-border pt-2 flex justify-between text-xs text-nk-text-muted">
+                    <span>{locale === "id" ? "Tagihan sewa (100% untuk pemilik)" : "Rent charge (100% to owner)"}</span>
+                    <span className="tabular-nums font-medium text-nk-text">{formatIDR(breakdown.baseAmount)}</span>
+                  </div>
+                  <div className="flex justify-between text-xs text-nk-text-muted">
+                    <span>{locale === "id" ? "Biaya layanan platform (1,5%)" : "Platform service fee (1.5%)"}</span>
+                    <span className="tabular-nums font-medium text-nk-text">{formatIDR(breakdown.feeAmount)}</span>
+                  </div>
+                  <div className="border-t border-nk-border pt-2 flex justify-between items-baseline">
+                    <span className="font-semibold text-nk-text">{locale === "id" ? "Total Bayar Online" : "Total Online Payment"}</span>
+                    <span className="text-xl font-bold text-nk-text tabular-nums">
+                      {formatIDR(breakdown.grossAmount)}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-nk-text-muted">{locale === "id" ? "Periode" : "Period"}</span>
-                  <span className="font-medium text-nk-text">{getPeriodLabel(selectedInvoice)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-nk-text-muted">{locale === "id" ? "Properti" : "Property"}</span>
-                  <span className="font-medium text-nk-text">
-                    {selectedInvoice.property?.name || propertyName}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-nk-text-muted">{t("dueDate")}</span>
-                  <span className="font-medium text-nk-text">{fmt(selectedInvoice.dueDate)}</span>
-                </div>
-                <div className="border-t border-nk-border pt-2 flex justify-between items-baseline">
-                  <span className="font-semibold text-nk-text">{locale === "id" ? "Jumlah Tagihan" : "Amount Due"}</span>
-                  <span className="text-xl font-bold text-nk-text tabular-nums">
-                    {formatIDR(selectedInvoice.amount)}
-                  </span>
-                </div>
-              </div>
 
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1.5">
-                <p className="font-semibold">
-                  {locale === "id" ? "Petunjuk Pembayaran" : "Payment Instructions"}
-                </p>
-                <p>
-                  {locale === "id"
-                    ? "Lakukan pembayaran melalui transfer bank ke rekening pemilik kost. Setelah pembayaran dilakukan, pemilik kos akan memverifikasi dan status tagihan akan terbarui secara otomatis."
-                    : "Make the payment via bank transfer to the property owner's account. Once completed, the owner will verify it and your invoice status will update automatically."}
-                </p>
+                <div className="rounded-lg border border-nk-border bg-nk-bg p-3 text-xs text-nk-text-muted space-y-1">
+                  <p className="font-semibold text-nk-text">
+                    {locale === "id" ? "Pembayaran Otomatis & Aman" : "Automated & Protected Payment"}
+                  </p>
+                  <p>
+                    {locale === "id"
+                      ? "Bayar online via Midtrans (QRIS / Virtual Account / E-Wallet) untuk konfirmasi instan & proteksi escrow. Atau transfer langsung sesuai instruksi pemilik (biaya layanan Rp 0) lalu minta konfirmasi pemilik."
+                      : "Pay online via Midtrans (QRIS / VA / E-Wallet) for instant verification & escrow protection, or transfer directly to the owner (Rp 0 platform fee) and notify them."}
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           <DialogFooter className="flex-col sm:flex-row gap-2">
-            <Link
-              href="/tenant/dashboard#pesan"
-              onClick={() => setPaymentDialogOpen(false)}
-              className="inline-flex items-center justify-center rounded-lg border border-nk-border bg-nk-surface px-4 py-2 text-xs font-medium text-nk-text transition hover:bg-nk-warm"
-            >
-              {locale === "id" ? "Hubungi Pemilik Kos" : "Contact Owner"}
-            </Link>
-            <button
-              type="button"
-              onClick={() => setPaymentDialogOpen(false)}
-              className="inline-flex items-center justify-center rounded-lg bg-nk-accent px-4 py-2 text-xs font-medium text-nk-text-inverse transition hover:opacity-90"
-            >
-              {locale === "id" ? "Tutup" : "Close"}
-            </button>
+            {selectedInvoice && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleCheckInvoicePayment(selectedInvoice)}
+                  disabled={checkingInvoiceStatus || payingOnline}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-nk-border bg-nk-surface px-3 py-2 text-xs font-medium text-nk-text transition hover:bg-nk-warm disabled:opacity-50"
+                >
+                  <RefreshCw className={cn("size-3.5", checkingInvoiceStatus && "animate-spin")} />
+                  {locale === "id" ? "Cek Status" : "Check Status"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handlePayOnline(selectedInvoice)}
+                  disabled={payingOnline}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-nk-accent px-4 py-2 text-xs font-semibold text-nk-text-inverse transition hover:opacity-90 disabled:opacity-50"
+                >
+                  {payingOnline ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUpRight className="size-3.5" />
+                  )}
+                  {payingOnline
+                    ? (locale === "id" ? "Menghubungkan..." : "Connecting...")
+                    : (locale === "id" ? "Bayar via Midtrans" : "Pay via Midtrans")}
+                </button>
+              </>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </UserDashboardShell>
+  );
+}
+
+export default function TenantBillsPage() {
+  return (
+    <Suspense fallback={<div className="min-h-dvh bg-nk-bg" aria-busy="true" />}>
+      <TenantBillsContent />
+    </Suspense>
   );
 }

@@ -495,6 +495,10 @@ model Payment {
   method          PaymentMethod
   status          PaymentStatus @default(PENDING)
   amount          Decimal       @db.Decimal(14, 0)
+  baseAmount      Decimal?      @map("base_amount") @db.Decimal(14, 0)
+  feeRateBps      Int           @default(0) @map("fee_rate_bps")
+  feeAmount       Decimal       @default(0) @map("fee_amount") @db.Decimal(14, 0)
+  netAmount       Decimal?      @map("net_amount") @db.Decimal(14, 0)
   reference       String?
   snapToken       String?       @map("snap_token")
   midtransOrderId String?       @unique @map("midtrans_order_id")

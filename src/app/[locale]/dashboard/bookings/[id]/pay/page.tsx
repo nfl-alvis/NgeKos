@@ -5,8 +5,8 @@ import { useParams, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Check, KeyRound, RefreshCw } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import Logo from "@/components/Logo";
-import { bookings as staticBookings } from "@/lib/data/entities";
-import type { Booking, BookingStatus } from "@/lib/data/types";
+import type { BookingStatus } from "@/lib/data/types";
+import { calculateServiceFeeBreakdown } from "@/lib/platform-fee";
 import { formatIDR } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
 
@@ -21,7 +21,6 @@ type PaymentBooking = {
   monthlyPrice: number;
   amount: number;
   isDeposit: boolean;
-  isDemo: boolean;
 };
 
 type ApiBooking = {
@@ -44,22 +43,6 @@ const statusLabels: Record<BookingStatus, string> = {
   expired: "Batas pembayaran lewat",
   cancelled: "Dibatalkan",
 };
-
-function fromStaticBooking(booking: Booking): PaymentBooking {
-  return {
-    id: booking.id,
-    propertyName: booking.propertyName,
-    city: booking.city,
-    roomType: booking.roomType,
-    roomNumber: booking.roomNumber,
-    startDate: booking.startDate,
-    status: booking.status,
-    monthlyPrice: booking.monthlyPrice,
-    amount: booking.usesDp ? Math.round(booking.monthlyPrice * 0.35) : booking.monthlyPrice,
-    isDeposit: booking.usesDp,
-    isDemo: true,
-  };
-}
 
 function fromApiBooking(booking: ApiBooking): PaymentBooking {
   const statusMap: Record<string, BookingStatus> = {
@@ -84,7 +67,6 @@ function fromApiBooking(booking: ApiBooking): PaymentBooking {
       ? Number(booking.monthlyPriceSnapshot)
       : Number(booking.depositSnapshot),
     isDeposit: booking.depositSnapshot !== null,
-    isDemo: false,
   };
 }
 
@@ -120,11 +102,8 @@ function PageFrame({ children }: { children: React.ReactNode }) {
 function PaymentContent() {
   const { id } = useParams<{ id: string }>();
   const searchParams = useSearchParams();
-  const staticBooking = staticBookings.find((item) => item.id === id);
-  const [booking, setBooking] = useState<PaymentBooking | null>(
-    staticBooking ? fromStaticBooking(staticBooking) : null,
-  );
-  const [loading, setLoading] = useState(!staticBooking);
+  const [booking, setBooking] = useState<PaymentBooking | null>(null);
+  const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,7 +132,6 @@ function PaymentContent() {
   }, []);
 
   useEffect(() => {
-    if (staticBooking) return;
     let active = true;
     fetchBooking(id)
       .then((result) => {
@@ -169,7 +147,7 @@ function PaymentContent() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [id, staticBooking]);
+  }, [id]);
 
   const returnedFromMidtrans = searchParams.has("payment_return") || searchParams.has("transaction_status");
   const bookingId = booking?.id ?? id;
@@ -241,7 +219,7 @@ function PaymentContent() {
   }, [bookingId, clearStoredOrderIds, getStoredOrderId, id, orderIdFromUrl]);
 
   useEffect(() => {
-    if (staticBooking || bookingStatus !== "approved-awaiting-payment") return;
+    if (bookingStatus !== "approved-awaiting-payment") return;
 
     if (initialSyncedRef.current !== bookingId) {
       initialSyncedRef.current = bookingId;
@@ -280,7 +258,7 @@ function PaymentContent() {
       document.removeEventListener("visibilitychange", handleReturnOrFocus);
       if (intervalId) clearInterval(intervalId);
     };
-  }, [bookingId, bookingStatus, checkPaymentStatus, getStoredOrderId, id, orderIdFromUrl, returnedFromMidtrans, staticBooking]);
+  }, [bookingId, bookingStatus, checkPaymentStatus, getStoredOrderId, id, orderIdFromUrl, returnedFromMidtrans]);
 
   async function continueToMidtrans() {
     if (!booking) return;
@@ -345,9 +323,10 @@ function PaymentContent() {
     );
   }
 
-  const paid = booking.status === "active" && !booking.isDemo;
+  const paid = booking.status === "active";
   const isPending = booking.status === "pending";
   const canPay = booking.status === "approved-awaiting-payment";
+  const feeBreakdown = calculateServiceFeeBreakdown(booking.amount, "BOOKING_ONLINE");
 
   return (
     <PageFrame>
@@ -369,7 +348,7 @@ function PaymentContent() {
               : isPending
               ? "Pengajuan sewa Anda masih menunggu persetujuan dari pemilik kos. Tombol pembayaran akan aktif setelah pengajuan disetujui."
               : canPay
-              ? "Periksa rincian sewa, lalu lanjutkan ke Midtrans untuk memilih cara bayar."
+              ? "Periksa rincian sewa dan biaya layanan, lalu lanjutkan ke Midtrans untuk memilih cara bayar."
               : "Status booking saat ini tidak memerlukan pembayaran."}
           </p>
 
@@ -397,13 +376,25 @@ function PaymentContent() {
 
         <aside className="self-start border border-nk-border bg-nk-surface p-6 sm:p-8" aria-label="Ringkasan pembayaran">
           <p className="text-xs font-medium uppercase tracking-[0.16em] text-nk-text-muted">
-            {booking.isDeposit ? "Uang muka" : "Sewa bulan pertama"}
+            Total pembayaran
           </p>
-          <p className="mt-3 text-4xl font-semibold tracking-tight tabular-nums">{formatIDR(booking.amount)}</p>
-          <div className="mt-7 flex justify-between gap-4 border-t border-nk-border pt-5 text-sm">
-            <span className="text-nk-text-muted">Sewa per bulan</span>
-            <span className="font-medium tabular-nums">{formatIDR(booking.monthlyPrice)}</span>
-          </div>
+          <p className="mt-3 text-4xl font-semibold tracking-tight tabular-nums">{formatIDR(feeBreakdown.grossAmount)}</p>
+          <dl className="mt-6 space-y-2.5 border-t border-nk-border pt-5 text-sm">
+            <div className="flex justify-between gap-4">
+              <dt className="text-nk-text-muted">
+                {booking.isDeposit ? "Uang muka (100% ke pemilik)" : "Sewa bulan pertama (100% ke pemilik)"}
+              </dt>
+              <dd className="font-medium tabular-nums">{formatIDR(feeBreakdown.baseAmount)}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-nk-text-muted">Biaya layanan platform (1,5%)</dt>
+              <dd className="font-medium tabular-nums">{formatIDR(feeBreakdown.feeAmount)}</dd>
+            </div>
+            <div className="flex justify-between gap-4 border-t border-nk-border pt-2.5">
+              <dt className="text-nk-text-muted">Tarif sewa per bulan</dt>
+              <dd className="font-medium tabular-nums">{formatIDR(booking.monthlyPrice)}</dd>
+            </div>
+          </dl>
           {booking.isDeposit && (
             <p className="mt-2 text-xs leading-5 text-nk-text-muted">Nominal uang muka mengikuti tagihan booking ini.</p>
           )}
@@ -467,7 +458,7 @@ function PaymentContent() {
               </div>
             </div>
           )}
-          {!booking.isDemo && canPay && !paid && (
+          {canPay && !paid && (
             <button
               type="button"
               onClick={() => void checkPaymentStatus()}

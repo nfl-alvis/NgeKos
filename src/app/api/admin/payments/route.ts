@@ -1,6 +1,10 @@
 import { requireUser } from "@/server/auth";
 import { successResponse, withApi } from "@/server/http";
 import { prisma } from "@/lib/prisma";
+import {
+  extractPaymentFeeFromRecord,
+  type PaymentRevenueKind,
+} from "@/lib/platform-fee";
 
 interface AdminPaymentRow {
   id: string;
@@ -8,6 +12,8 @@ interface AdminPaymentRow {
   payer: string;
   propertyName: string;
   method: string;
+  kind: PaymentRevenueKind;
+  baseAmount: number;
   amount: number;
   fee: number;
   status: "settlement" | "pending" | "expired" | "refund";
@@ -27,12 +33,20 @@ export const GET = withApi(async () => {
         reference: true,
         status: true,
         amount: true,
+        baseAmount: true,
+        feeRateBps: true,
+        feeAmount: true,
+        netAmount: true,
         paymentType: true,
         method: true,
         bookingId: true,
         invoiceId: true,
+        note: true,
         paidAt: true,
         createdAt: true,
+        recordedBy: {
+          select: { fullName: true, email: true },
+        },
         booking: {
           select: {
             code: true,
@@ -42,6 +56,7 @@ export const GET = withApi(async () => {
         },
         invoice: {
           select: {
+            code: true,
             tenant: { select: { fullName: true, email: true } },
             property: { select: { name: true, slug: true } },
           },
@@ -72,40 +87,57 @@ export const GET = withApi(async () => {
   for (const p of payments) {
     const txId = p.midtransOrderId || p.reference || p.id;
     seenIds.add(txId);
+    if (p.invoice?.code) seenIds.add(p.invoice.code);
+
     let st: "settlement" | "pending" | "expired" | "refund" = "pending";
     if (p.status === "VERIFIED") st = "settlement";
     else if (p.status === "FAILED") st = "expired";
     else if (p.status === "REFUNDED") st = "refund";
 
+    const breakdown = extractPaymentFeeFromRecord({
+      amount: p.amount,
+      baseAmount: p.baseAmount,
+      feeRateBps: p.feeRateBps,
+      feeAmount: p.feeAmount,
+      netAmount: p.netAmount,
+      midtransOrderId: p.midtransOrderId,
+      reference: p.reference,
+      method: p.method,
+      bookingId: p.bookingId,
+      invoiceId: p.invoiceId,
+    });
+
     const payer =
       p.booking?.applicant?.fullName ||
       p.invoice?.tenant?.fullName ||
+      p.recordedBy?.fullName ||
       p.booking?.applicant?.email ||
       p.invoice?.tenant?.email ||
-      "Penyewa";
+      p.recordedBy?.email ||
+      "Pengguna";
 
     const propName =
-      p.booking?.property?.name ||
-      p.invoice?.property?.name ||
-      "Kost";
-
-    const amt = Number(p.amount);
-    const fee = Math.round(amt * 0.015); // ~1.5% gateway fee
+      breakdown.kind === "SUBSCRIPTION"
+        ? p.note || "Langganan NgeKos"
+        : p.booking?.property?.name || p.invoice?.property?.name || "Kost";
 
     rows.push({
       id: txId,
-      bookingId: p.booking?.code || p.bookingId || p.invoiceId || "-",
+      bookingId:
+        p.booking?.code || p.invoice?.code || p.bookingId || p.invoiceId || "-",
       payer,
       propertyName: propName,
-      method: p.paymentType || (p.method === "MIDTRANS" ? "gopay" : "va-bca"),
-      amount: amt,
-      fee,
+      method: p.paymentType || (p.method === "MIDTRANS" ? "midtrans" : p.method.toLowerCase()),
+      kind: breakdown.kind,
+      baseAmount: breakdown.baseAmount,
+      amount: breakdown.grossAmount,
+      fee: breakdown.feeAmount,
       status: st,
       at: (p.paidAt || p.createdAt).toISOString(),
     });
   }
 
-  // Also include invoices that don't have linked payments
+  // Unlinked invoices settled/issued off-platform: 0% platform service fee
   for (const inv of invoices) {
     const invId = inv.code || `INV-${inv.id.slice(0, 8)}`;
     if (seenIds.has(invId)) continue;
@@ -114,17 +146,18 @@ export const GET = withApi(async () => {
     if (inv.status === "PAID") st = "settlement";
     else if (inv.status === "OVERDUE") st = "expired";
 
-    const amt = Number(inv.amount);
-    const fee = Math.round(amt * 0.015);
+    const amt = Math.max(0, Math.round(Number(inv.amount || 0)));
 
     rows.push({
       id: invId,
       bookingId: inv.agreement?.booking?.code || inv.code || "-",
       payer: inv.tenant?.fullName || inv.tenant?.email || "Penyewa",
       propertyName: inv.property?.name || "Kost",
-      method: "va-bca",
+      method: "bank_transfer",
+      kind: "INVOICE_MANUAL",
+      baseAmount: amt,
       amount: amt,
-      fee,
+      fee: 0,
       status: st,
       at: (inv.paidAt || inv.createdAt).toISOString(),
     });

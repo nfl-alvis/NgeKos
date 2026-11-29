@@ -1,6 +1,10 @@
 import { requireUser } from "@/server/auth";
 import { prisma } from "@/lib/prisma";
 import { successResponse, withApi } from "@/server/http";
+import {
+  extractPaymentFeeFromRecord,
+  type PaymentRevenueKind,
+} from "@/lib/platform-fee";
 
 export const maxDuration = 60;
 
@@ -43,11 +47,19 @@ export const GET = withApi(async () => {
         midtransOrderId: true,
         reference: true,
         amount: true,
+        baseAmount: true,
+        feeRateBps: true,
+        feeAmount: true,
+        netAmount: true,
+        bookingId: true,
+        invoiceId: true,
+        note: true,
         paymentType: true,
         method: true,
         paidAt: true,
         settlementAt: true,
         createdAt: true,
+        recordedBy: { select: { fullName: true, email: true } },
         booking: {
           select: {
             applicant: { select: { fullName: true, email: true } },
@@ -170,39 +182,60 @@ export const GET = withApi(async () => {
     payer: string;
     propertyName: string;
     method: string;
+    kind: PaymentRevenueKind;
     amount: number;
     fee: number;
+    platformRevenue: number;
     at: string;
   }
 
   const settlements: SettlementRow[] = [];
   for (const p of verifiedPayments) {
-    const amt = Number(p.amount || 0);
+    const breakdown = extractPaymentFeeFromRecord({
+      amount: p.amount,
+      baseAmount: p.baseAmount,
+      feeRateBps: p.feeRateBps,
+      feeAmount: p.feeAmount,
+      netAmount: p.netAmount,
+      midtransOrderId: p.midtransOrderId,
+      reference: p.reference,
+      method: p.method,
+      bookingId: p.bookingId,
+      invoiceId: p.invoiceId,
+    });
     settlements.push({
       id: p.midtransOrderId || p.reference || p.id,
       payer:
         p.booking?.applicant?.fullName ||
         p.invoice?.tenant?.fullName ||
+        p.recordedBy?.fullName ||
         p.booking?.applicant?.email ||
         p.invoice?.tenant?.email ||
+        p.recordedBy?.email ||
         "—",
       propertyName:
-        p.booking?.property?.name || p.invoice?.property?.name || "Kost",
-      method: p.paymentType || (p.method === "MIDTRANS" ? "gopay" : "va-bca"),
-      amount: amt,
-      fee: Math.round(amt * 0.015),
+        breakdown.kind === "SUBSCRIPTION"
+          ? p.note || "Langganan NgeKos"
+          : p.booking?.property?.name || p.invoice?.property?.name || "Kost",
+      method: p.paymentType || (p.method === "MIDTRANS" ? "midtrans" : p.method.toLowerCase()),
+      kind: breakdown.kind,
+      amount: breakdown.grossAmount,
+      fee: breakdown.feeAmount,
+      platformRevenue: breakdown.platformRevenueAmount,
       at: (p.paidAt || p.settlementAt || p.createdAt).toISOString(),
     });
   }
   for (const inv of unlinkedPaidInvoices) {
-    const amt = Number(inv.amount || 0);
+    const amt = Math.max(0, Math.round(Number(inv.amount || 0)));
     settlements.push({
       id: inv.code || inv.id,
       payer: inv.tenant?.fullName || inv.tenant?.email || "—",
       propertyName: inv.property?.name || "Kost",
-      method: "va-bca",
+      method: "bank_transfer",
+      kind: "INVOICE_MANUAL",
       amount: amt,
-      fee: Math.round(amt * 0.015),
+      fee: 0,
+      platformRevenue: 0,
       at: (inv.paidAt || inv.createdAt).toISOString(),
     });
   }
@@ -211,6 +244,10 @@ export const GET = withApi(async () => {
 
   const grossRevenue = settlements.reduce((s, r) => s + r.amount, 0);
   const totalFee = settlements.reduce((s, r) => s + r.fee, 0);
+  const subscriptionRevenue = settlements
+    .filter((r) => r.kind === "SUBSCRIPTION")
+    .reduce((s, r) => s + r.amount, 0);
+  const platformRevenue = settlements.reduce((s, r) => s + r.platformRevenue, 0);
 
   const topProperties = topPropertiesRaw.map((p) => {
     const propRooms = p.roomUnits.length;
@@ -235,6 +272,8 @@ export const GET = withApi(async () => {
     kpis: {
       grossRevenue,
       totalFee,
+      subscriptionRevenue,
+      platformRevenue,
       settledCount: settlements.length,
       activeBookings: activeBookings + awaitingPaymentBookings,
       awaitingPaymentBookings,

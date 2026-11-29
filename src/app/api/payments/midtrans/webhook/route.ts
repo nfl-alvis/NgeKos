@@ -2,9 +2,15 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { bookingIdentifierWhere } from "@/server/booking-identifier";
 import {
+  parseMidtransOrderId,
+  resolveExpectedOnlineCheckout,
+} from "@/lib/platform-fee";
+import {
   settleBookingPayment,
+  settleInvoicePayment,
   settleSubscriptionPayment,
   failBookingPayment,
+  failInvoicePayment,
   failSubscriptionPayment,
 } from "@/server/payment-service";
 import {
@@ -16,8 +22,8 @@ import {
  * Midtrans Webhook Notification Handler.
  * Menerima callback HTTP POST dari Midtrans saat status transaksi berubah:
  * - Memvalidasi signature SHA-512 dengan perbandingan waktu konstan.
- * - Memverifikasi kesesuaian gross_amount untuk mencegah manipulasi harga.
- * - Menangani pesanan booking kos (BOOK-*) dan langganan owner (SUB-*).
+ * - Memverifikasi kesesuaian gross_amount (termasuk biaya layanan 1,5% untuk sewa online).
+ * - Menangani pesanan booking kos (BOOK-*), tagihan sewa bulanan (INV-*), dan langganan owner (SUB-*).
  * - Pembaruan database atomik dan idempoten (aman terhadap callback duplikat).
  */
 export async function POST(request: Request) {
@@ -38,6 +44,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ received: true, ignored: "Missing order_id" });
     }
 
+    const parsedOrder = parseMidtransOrderId(order_id);
     const isPaid =
       transaction_status === "settlement" ||
       (transaction_status === "capture" && fraud_status === "accept");
@@ -48,13 +55,9 @@ export async function POST(request: Request) {
       transaction_status === "expire";
 
     // 2. Alur Pembayaran Booking Kos (BOOK-*)
-    if (order_id.startsWith("BOOK-")) {
-      const lastDash = order_id.lastIndexOf("-");
-      const bookingIdentifier =
-        lastDash > 5 ? order_id.slice(5, lastDash) : order_id.slice(5);
-
+    if (parsedOrder?.kind === "BOOKING") {
       const booking = await prisma.booking.findFirst({
-        where: bookingIdentifierWhere(bookingIdentifier),
+        where: bookingIdentifierWhere(parsedOrder.identifier),
         select: {
           id: true,
           depositSnapshot: true,
@@ -66,25 +69,46 @@ export async function POST(request: Request) {
         return NextResponse.json({ received: true, error: "Booking not found" });
       }
 
-      // Verifikasi nominal transaksi terhadap data tagihan internal
-      const expectedAmount =
+      const storedPayment = prisma.payment?.findUnique
+        ? await prisma.payment.findUnique({
+            where: { midtransOrderId: order_id },
+            select: {
+              amount: true,
+              baseAmount: true,
+              feeRateBps: true,
+              feeAmount: true,
+              netAmount: true,
+            },
+          })
+        : null;
+
+      // Verifikasi nominal transaksi termasuk biaya layanan 1,5% terhadap tagihan internal
+      const baseAmount =
         booking.depositSnapshot !== null && booking.depositSnapshot !== undefined
           ? Number(booking.depositSnapshot)
           : booking.monthlyPriceSnapshot !== null && booking.monthlyPriceSnapshot !== undefined
           ? Number(booking.monthlyPriceSnapshot)
           : null;
 
-      if (
-        expectedAmount !== null &&
-        Math.abs(Number(payload.gross_amount) - expectedAmount) > 1
-      ) {
-        console.error(
-          `[Midtrans Webhook] Gross amount mismatch for booking ${booking.id}: received ${payload.gross_amount}, expected ${expectedAmount}`
+      if (baseAmount !== null) {
+        const { expectedGrossAmount } = resolveExpectedOnlineCheckout(
+          baseAmount,
+          "BOOKING_ONLINE",
+          storedPayment
         );
-        return NextResponse.json(
-          { error: "Gross amount mismatch", received: payload.gross_amount, expected: expectedAmount },
-          { status: 400 }
-        );
+        if (Math.abs(Number(payload.gross_amount) - expectedGrossAmount) > 1) {
+          console.error(
+            `[Midtrans Webhook] Gross amount mismatch for booking ${booking.id}: received ${payload.gross_amount}, expected ${expectedGrossAmount}`
+          );
+          return NextResponse.json(
+            {
+              error: "Gross amount mismatch",
+              received: payload.gross_amount,
+              expected: expectedGrossAmount,
+            },
+            { status: 400 }
+          );
+        }
       }
 
       if (isPaid) {
@@ -103,8 +127,73 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true });
     }
 
-    // 3. Alur Pembayaran Langganan Owner (SUB-*)
-    if (order_id.startsWith("SUB-")) {
+    // 3. Alur Pembayaran Tagihan Sewa Bulanan (INV-*)
+    if (parsedOrder?.kind === "INVOICE") {
+      const invoice = await prisma.invoice.findFirst({
+        where: {
+          OR: [{ id: parsedOrder.identifier }, { code: parsedOrder.identifier }],
+        },
+        select: {
+          id: true,
+          code: true,
+          amount: true,
+        },
+      });
+
+      if (!invoice) {
+        return NextResponse.json({ received: true, error: "Invoice not found" });
+      }
+
+      const storedPayment = prisma.payment?.findUnique
+        ? await prisma.payment.findUnique({
+            where: { midtransOrderId: order_id },
+            select: {
+              amount: true,
+              baseAmount: true,
+              feeRateBps: true,
+              feeAmount: true,
+              netAmount: true,
+            },
+          })
+        : null;
+
+      const { expectedGrossAmount } = resolveExpectedOnlineCheckout(
+        Number(invoice.amount),
+        "INVOICE_ONLINE",
+        storedPayment
+      );
+
+      if (Math.abs(Number(payload.gross_amount) - expectedGrossAmount) > 1) {
+        console.error(
+          `[Midtrans Webhook] Gross amount mismatch for invoice ${invoice.id}: received ${payload.gross_amount}, expected ${expectedGrossAmount}`
+        );
+        return NextResponse.json(
+          {
+            error: "Gross amount mismatch",
+            received: payload.gross_amount,
+            expected: expectedGrossAmount,
+          },
+          { status: 400 }
+        );
+      }
+
+      if (isPaid) {
+        await settleInvoicePayment({
+          invoiceId: invoice.id,
+          amount: Number(payload.gross_amount),
+          midtransOrderId: order_id,
+          paymentType: payload.payment_type ?? null,
+          statusNote: "Invoice payment verified successfully via Midtrans",
+        });
+      } else if (isFailed) {
+        await failInvoicePayment(invoice.id, order_id, transaction_status);
+      }
+
+      return NextResponse.json({ success: true });
+    }
+
+    // 4. Alur Pembayaran Langganan Owner (SUB-*)
+    if (parsedOrder?.kind === "SUBSCRIPTION") {
       const payment = await prisma.payment.findUnique({
         where: { midtransOrderId: order_id },
         select: { id: true, amount: true },

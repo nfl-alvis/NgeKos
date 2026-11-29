@@ -3,14 +3,17 @@ import { requireUser } from "@/server/auth";
 import { parseJson, successResponse, withApi, ApiError } from "@/server/http";
 import { prisma } from "@/lib/prisma";
 import { bookingIdentifierWhere } from "@/server/booking-identifier";
+import { parseMidtransOrderId } from "@/lib/platform-fee";
 import {
   getMidtransTransactionStatus,
   type MidtransTransactionStatusResponse,
 } from "@/server/midtrans";
 import {
   settleBookingPayment,
+  settleInvoicePayment,
   settleSubscriptionPayment,
   failBookingPayment,
+  failInvoicePayment,
   failSubscriptionPayment,
 } from "@/server/payment-service";
 
@@ -18,9 +21,10 @@ const statusSchema = z
   .object({
     orderId: z.string().trim().min(1).optional(),
     bookingId: z.string().trim().min(1).optional(),
+    invoiceId: z.string().trim().min(1).optional(),
   })
-  .refine((val) => Boolean(val.orderId || val.bookingId), {
-    message: "Order ID or Booking ID is required",
+  .refine((val) => Boolean(val.orderId || val.bookingId || val.invoiceId), {
+    message: "Order ID, Booking ID, or Invoice ID is required",
   });
 
 function isMidtransPaidStatus(status: MidtransTransactionStatusResponse): boolean {
@@ -78,6 +82,45 @@ async function applyBookingMidtransStatus(params: {
   };
 }
 
+async function applyInvoiceMidtransStatus(params: {
+  invoiceId: string;
+  orderId: string;
+  status: MidtransTransactionStatusResponse;
+  snapToken?: string | null;
+  allowFail?: boolean;
+}) {
+  const { invoiceId, orderId, status, snapToken, allowFail = true } = params;
+  if (isMidtransPaidStatus(status)) {
+    const settleRes = await settleInvoicePayment({
+      invoiceId,
+      amount: Number(status.gross_amount),
+      midtransOrderId: orderId,
+      snapToken: snapToken ?? null,
+      paymentType: status.payment_type ?? null,
+      statusNote: "Invoice verified via Midtrans Status API",
+    });
+
+    return {
+      settled: true,
+      alreadySettled: settleRes.alreadySettled,
+      transactionStatus: status.transaction_status,
+      invoiceId,
+      orderId,
+    };
+  }
+
+  if (allowFail && isMidtransFailedStatus(status)) {
+    await failInvoicePayment(invoiceId, orderId, status.transaction_status);
+  }
+
+  return {
+    settled: false,
+    transactionStatus: status.transaction_status,
+    invoiceId,
+    orderId,
+  };
+}
+
 export const POST = withApi(async (request: Request) => {
   const { profile } = await requireUser();
   const input = await parseJson(request, statusSchema);
@@ -89,7 +132,7 @@ export const POST = withApi(async (request: Request) => {
       status = await getMidtransTransactionStatus(input.orderId);
     } catch (error) {
       if (error instanceof Error && error.message.includes("404")) {
-        if (!input.bookingId) {
+        if (!input.bookingId && !input.invoiceId) {
           throw new ApiError(404, "TRANSACTION_NOT_FOUND", "Transaksi tidak ditemukan di Midtrans.");
         }
         status = null;
@@ -98,13 +141,11 @@ export const POST = withApi(async (request: Request) => {
       }
     }
 
-    if (status && input.orderId.startsWith("BOOK-")) {
-      const lastDash = input.orderId.lastIndexOf("-");
-      const bookingIdentifier =
-        lastDash > 5 ? input.orderId.slice(5, lastDash) : input.orderId.slice(5);
+    const parsedOrder = parseMidtransOrderId(input.orderId);
 
+    if (status && parsedOrder?.kind === "BOOKING") {
       const booking = await prisma.booking.findFirst({
-        where: bookingIdentifierWhere(bookingIdentifier),
+        where: bookingIdentifierWhere(parsedOrder.identifier),
         include: { property: { select: { ownerId: true } } },
       });
 
@@ -129,7 +170,34 @@ export const POST = withApi(async (request: Request) => {
       );
     }
 
-    if (status && input.orderId.startsWith("SUB-")) {
+    if (status && parsedOrder?.kind === "INVOICE") {
+      const invoice = await prisma.invoice.findFirst({
+        where: { OR: [{ id: parsedOrder.identifier }, { code: parsedOrder.identifier }] },
+        include: { property: { select: { ownerId: true } } },
+      });
+
+      if (!invoice) {
+        throw new ApiError(404, "INVOICE_NOT_FOUND", "Tagihan tidak ditemukan.");
+      }
+
+      if (
+        profile.role !== "ADMIN" &&
+        invoice.tenantId !== profile.id &&
+        invoice.property?.ownerId !== profile.id
+      ) {
+        throw new ApiError(403, "FORBIDDEN", "Anda tidak memiliki akses ke tagihan ini.");
+      }
+
+      return successResponse(
+        await applyInvoiceMidtransStatus({
+          invoiceId: invoice.id,
+          orderId: input.orderId,
+          status,
+        })
+      );
+    }
+
+    if (status && parsedOrder?.kind === "SUBSCRIPTION") {
       const payment = await prisma.payment.findUnique({
         where: { midtransOrderId: input.orderId },
         select: { id: true, recordedById: true },
@@ -174,9 +242,97 @@ export const POST = withApi(async (request: Request) => {
     }
   }
 
-  // 2. Fallback / Lookup berdasarkan bookingId (mis. saat return URL tidak membawa ?order_id=)
+  // 2. Fallback / Lookup berdasarkan invoiceId (mis. saat return URL dari /tenant/bills)
+  if (!input.bookingId && input.invoiceId) {
+    const invoice = await prisma.invoice.findFirst({
+      where: { OR: [{ id: input.invoiceId }, { code: input.invoiceId }] },
+      include: { property: { select: { ownerId: true } } },
+    });
+
+    if (!invoice) {
+      throw new ApiError(404, "INVOICE_NOT_FOUND", "Tagihan tidak ditemukan.");
+    }
+
+    if (
+      profile.role !== "ADMIN" &&
+      invoice.tenantId !== profile.id &&
+      invoice.property?.ownerId !== profile.id
+    ) {
+      throw new ApiError(403, "FORBIDDEN", "Anda tidak memiliki akses ke tagihan ini.");
+    }
+
+    if (invoice.status === "PAID") {
+      return successResponse({
+        settled: true,
+        alreadySettled: true,
+        transactionStatus: "settlement",
+        invoiceId: invoice.id,
+      });
+    }
+
+    const recentPayments = prisma.payment?.findMany
+      ? await prisma.payment.findMany({
+          where: {
+            invoiceId: invoice.id,
+            midtransOrderId: { not: null },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+          select: { midtransOrderId: true, snapToken: true },
+        })
+      : [];
+
+    let latestStatus = "pending";
+    for (let i = 0; i < recentPayments.length; i++) {
+      const orderId = recentPayments[i]?.midtransOrderId;
+      if (!orderId) continue;
+
+      let status: MidtransTransactionStatusResponse;
+      try {
+        status = await getMidtransTransactionStatus(orderId);
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("404")) {
+          continue;
+        }
+        throw error;
+      }
+
+      if (i === 0) latestStatus = status.transaction_status;
+
+      if (isMidtransPaidStatus(status)) {
+        return successResponse(
+          await applyInvoiceMidtransStatus({
+            invoiceId: invoice.id,
+            orderId,
+            status,
+            snapToken: recentPayments[i]?.snapToken ?? null,
+          })
+        );
+      }
+
+      if (i === 0 && isMidtransFailedStatus(status)) {
+        return successResponse(
+          await applyInvoiceMidtransStatus({
+            invoiceId: invoice.id,
+            orderId,
+            status,
+            snapToken: recentPayments[i]?.snapToken ?? null,
+            allowFail: true,
+          })
+        );
+      }
+    }
+
+    return successResponse({
+      settled: false,
+      transactionStatus: latestStatus,
+      invoiceId: invoice.id,
+    });
+  }
+
+  // 3. Fallback / Lookup berdasarkan bookingId (mis. saat return URL tidak membawa ?order_id=)
   if (!input.bookingId) {
-    throw new ApiError(400, "INVALID_REQUEST", "Order ID atau Booking ID diperlukan.");
+    throw new ApiError(400, "INVALID_REQUEST", "Order ID, Booking ID, atau Invoice ID diperlukan.");
   }
 
   const booking = await prisma.booking.findFirst({
