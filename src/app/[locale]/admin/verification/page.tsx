@@ -1,29 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   AlertCircle,
+  ArrowUpRight,
   CheckCircle2,
   Clock,
-  Hourglass,
-  Inbox,
+  RefreshCw,
   Search,
 } from "lucide-react";
-import {
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-} from "@/components/ui/avatar";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
+import AdminPageShell from "@/components/admin/AdminPageShell";
+import { StatusBadge } from "@/components/StatusBadge";
+import VerificationDetailDialog from "@/components/VerificationDetailDialog";
+import { useSession } from "@/components/SessionProvider";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { toast } from "@/hooks/use-toast";
 import {
   Select,
   SelectContent,
@@ -39,138 +31,256 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import DashboardShell from "@/components/DashboardShell";
-import VerificationDetailDialog from "@/components/VerificationDetailDialog";
-import { useSession } from "@/components/SessionProvider";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { toast } from "@/hooks/use-toast";
+import { formatReviewDate, useAdminReviewData } from "@/lib/adminReviewStore";
 import type { AdminReviewEntry } from "@/lib/data/types";
 import { getKosImage } from "@/lib/kosImages";
-import {
-  ageInDays,
-  formatReviewDate,
-  recordDecision,
-  useAdminReviewData,
-} from "@/lib/adminReviewStore";
-import { cn } from "@/lib/utils";
+import { cn, formatIDR } from "@/lib/utils";
 
-/** stat band-card mini (pola band-card dashboard owner, versi ringkas) */
-function QueueStat({
-  label,
-  value,
-  note,
-  icon: Icon,
-  tint,
-}: {
-  label: string;
-  value: string;
-  note?: string;
-  icon: React.ComponentType<{ className?: string }>;
-  tint: { card: string; icon: string };
-}) {
-  return (
-    <div
-      className={cn(
-        "flex flex-col gap-1 overflow-hidden rounded-xl ring-1 ring-foreground/10",
-        tint.card
-      )}
-    >
-      <p className="px-4 pb-1 pt-3 text-sm font-semibold text-nk-text">{label}</p>
-      <div className="flex-1 rounded-lg bg-nk-surface p-4 ring-1 ring-foreground/10">
-        <div className="flex items-center gap-3">
-          <div
-            className={cn(
-              "flex size-10 shrink-0 items-center justify-center rounded-full",
-              tint.icon
-            )}
-          >
-            <Icon className="size-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
-              {value}
-            </p>
-            {note && <p className="truncate text-xs text-nk-text-muted">{note}</p>}
-          </div>
-        </div>
-      </div>
-    </div>
+interface VerificationApiRow {
+  id: string;
+  submittedAt: string | Date;
+  decidedAt?: string | Date | null;
+  decision?: "APPROVED" | "REJECTED" | string | null;
+  rejectionReason?: string | null;
+  decidedBy?: {
+    id?: string;
+    fullName?: string | null;
+    email?: string | null;
+  } | null;
+  property?: {
+    id?: string;
+    name?: string | null;
+    slug?: string | null;
+    city?: string | null;
+    district?: string | null;
+    address?: string | null;
+    gender?: string | null;
+    status?: string | null;
+    minMonthlyPrice?: number | string | null;
+    depositAmount?: number | string | null;
+    distanceToCampusM?: number | null;
+    maxRooms?: number | null;
+    owner?: {
+      fullName?: string | null;
+      email?: string | null;
+      createdAt?: string | Date | null;
+    } | null;
+    roomTypes?: Array<{
+      name?: string | null;
+      pricePerMonth?: number | string | null;
+      total?: number | null;
+    }>;
+    images?: Array<{ url?: string | null }>;
+  } | null;
+}
+
+type QueueRow = AdminReviewEntry & { waitDays: number };
+
+function toIsoString(val?: string | Date | null): string {
+  if (!val) return "";
+  if (typeof val === "string") return val;
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+}
+
+function resolveCoverThumb(entry: AdminReviewEntry): string {
+  const uploaded = entry.images?.find(
+    (u) =>
+      Boolean(u) &&
+      !u.includes("/storage/v1/object/public/property-images/defaults/"),
   );
+  return uploaded || getKosImage(entry.propertySlug || entry.propertyName, "main");
+}
+
+function mapApiRow(row: VerificationApiRow, nowMs: number): QueueRow {
+  const p = row.property;
+  const roomTypes = Array.isArray(p?.roomTypes)
+    ? p.roomTypes.map((rt) => ({
+        name: rt.name || "Standard",
+        pricePerMonth: Number(rt.pricePerMonth || 0),
+        total: typeof rt.total === "number" ? rt.total : undefined,
+      }))
+    : [];
+  const countedRooms = roomTypes.reduce((acc, rt) => acc + (rt.total || 0), 0);
+  const roomCount =
+    countedRooms > 0
+      ? countedRooms
+      : typeof p?.maxRooms === "number" && p.maxRooms > 0
+        ? p.maxRooms
+        : roomTypes.length;
+
+  const submittedIso = toIsoString(row.submittedAt) || new Date(nowMs).toISOString();
+  const submittedMs = new Date(submittedIso).getTime();
+  const waitDays = Number.isNaN(submittedMs)
+    ? 0
+    : Math.max(0, Math.floor((nowMs - submittedMs) / 86_400_000));
+
+  return {
+    id: row.id,
+    propertyId: p?.id || "",
+    propertyName: p?.name || "Kost",
+    propertySlug: p?.slug || "",
+    city: p?.city || "",
+    district: p?.district || "",
+    address: p?.address || "",
+    gender: p?.gender || "",
+    roomCount,
+    roomTypes,
+    minPrice: Number(p?.minMonthlyPrice || 0),
+    depositAmount: p?.depositAmount != null ? Number(p.depositAmount) : null,
+    distanceToCampusM: p?.distanceToCampusM ?? null,
+    isVerified: p?.status === "VERIFIED",
+    images: Array.isArray(p?.images)
+      ? p.images.map((img) => img.url || "").filter(Boolean)
+      : [],
+    ownerName: p?.owner?.fullName || p?.owner?.email || "Owner",
+    ownerEmail: p?.owner?.email || "—",
+    ownerJoinedAt: toIsoString(p?.owner?.createdAt),
+    submittedAt: submittedIso,
+    decidedAt: row.decidedAt ? toIsoString(row.decidedAt) : undefined,
+    decision:
+      row.decision?.toLowerCase() === "rejected"
+        ? "rejected"
+        : row.decision
+          ? "approved"
+          : undefined,
+    decidedBy: row.decidedBy?.fullName || "Admin",
+    decidedByEmail: row.decidedBy?.email || undefined,
+    rejectionReason: row.rejectionReason ?? undefined,
+    waitDays,
+  };
 }
 
 export default function AdminVerificationPage() {
   const t = useTranslations("admin.queue");
+  const th = useTranslations("admin.history");
   const locale = useLocale();
   const { user, login } = useSession();
   const adminName = user?.name || "Admin";
-  const { queue: initialQueue, history } = useAdminReviewData();
-  const [queue, setQueue] = useState<AdminReviewEntry[]>([]);
-  const [review, setReview] = useState<AdminReviewEntry | null>(null);
+  const { history: sessionHistory } = useAdminReviewData();
+
+  const [queue, setQueue] = useState<QueueRow[]>([]);
+  const [apiHistory, setApiHistory] = useState<QueueRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<"auth" | "server" | null>(null);
+  const [review, setReview] = useState<QueueRow | null>(null);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<"oldest" | "newest">("oldest");
-  const [authError, setAuthError] = useState<string | null>(null);
   const [isSwitching, setIsSwitching] = useState(false);
 
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setAuthError(null);
+    try {
+      const [qRes, hRes] = await Promise.all([
+        fetch("/api/admin/verifications"),
+        fetch("/api/admin/verifications?history=true"),
+      ]);
+      if (qRes.status === 401 || qRes.status === 403) {
+        setAuthError("auth");
+        return;
+      }
+      if (!qRes.ok) {
+        setAuthError("server");
+        return;
+      }
+      const nowMs = Date.now();
+      const qJson = (await qRes.json()) as { data?: VerificationApiRow[] };
+      if (Array.isArray(qJson?.data)) {
+        setQueue(qJson.data.map((r) => mapApiRow(r, nowMs)));
+      }
+      if (hRes.ok) {
+        const hJson = (await hRes.json()) as { data?: VerificationApiRow[] };
+        if (Array.isArray(hJson?.data)) {
+          setApiHistory(hJson.data.map((r) => mapApiRow(r, nowMs)));
+        }
+      }
+    } catch {
+      setAuthError("server");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    fetch("/api/admin/verifications")
-      .then(async (res) => {
-        if (res.status === 401 || res.status === 403) {
-          setAuthError("Sesi akun Anda tidak memiliki hak akses Admin. Masuk sebagai Admin (admin@ngekost.id) untuk melihat antrean verifikasi.");
-          return null;
+    let active = true;
+    Promise.all([
+      fetch("/api/admin/verifications"),
+      fetch("/api/admin/verifications?history=true"),
+    ])
+      .then(async ([qRes, hRes]) => {
+        if (!active) return;
+        if (qRes.status === 401 || qRes.status === 403) {
+          setAuthError("auth");
+          return;
         }
-        if (!res.ok) {
-          setAuthError("Gagal memuat antrean verifikasi dari server.");
-          return null;
+        if (!qRes.ok) {
+          setAuthError("server");
+          return;
         }
-        setAuthError(null);
-        return res.json();
-      })
-      .then((json) => {
-        if (json?.data && Array.isArray(json.data)) {
-          const mapped: AdminReviewEntry[] = json.data.map((row: any) => ({
-            id: row.id,
-            propertyId: row.property?.id || "",
-            propertyName: row.property?.name || "Kost",
-            propertySlug: row.property?.slug || "",
-            ownerName: row.property?.owner?.fullName || "Pemilik",
-            ownerEmail: row.property?.owner?.email || "-",
-            city: row.property?.city || "",
-            district: row.property?.district || "",
-            address: row.property?.address || "",
-            roomCount: Array.isArray(row.property?.roomTypes)
-              ? row.property.roomTypes.reduce((acc: number, rt: any) => acc + (rt.total || 0), 0) || row.property.roomTypes.length
-              : 0,
-            minPrice: Number(row.property?.minMonthlyPrice || 0),
-            submittedAt: typeof row.submittedAt === "string" ? row.submittedAt : (row.submittedAt ? new Date(row.submittedAt).toISOString() : new Date().toISOString()),
-            images: Array.isArray(row.property?.images) ? row.property.images.map((img: any) => img.url).filter(Boolean) : [],
-          }));
-
-          const decidedIds = new Set(history.map((h) => h.id).concat(history.map((h) => h.propertySlug)));
-          const pending = mapped.filter((m) => !decidedIds.has(m.id) && !decidedIds.has(m.propertySlug));
-          setQueue(pending);
+        const nowMs = Date.now();
+        const qJson = (await qRes.json()) as { data?: VerificationApiRow[] };
+        if (active && Array.isArray(qJson?.data)) {
+          setQueue(qJson.data.map((r) => mapApiRow(r, nowMs)));
+        }
+        if (hRes.ok) {
+          const hJson = (await hRes.json()) as { data?: VerificationApiRow[] };
+          if (active && Array.isArray(hJson?.data)) {
+            setApiHistory(hJson.data.map((r) => mapApiRow(r, nowMs)));
+          }
         }
       })
-      .catch(() => {});
-  }, [history]);
+      .catch(() => {
+        if (active) setAuthError("server");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const decidedToday = history.filter((h) => {
-    const d = h.decidedAt ?? "";
-    return d.slice(0, 10) === new Date().toISOString().slice(0, 10);
-  }).length;
-  const oldestWait = queue.length
-    ? Math.max(0, ...queue.map((p) => {
-        const d = ageInDays(p.submittedAt);
-        return isNaN(d) ? 0 : d;
-      }))
-    : 0;
+  const combinedHistory = useMemo(() => {
+    const out: AdminReviewEntry[] = [...apiHistory];
+    const seen = new Set(apiHistory.map((h) => h.id));
+    for (const s of sessionHistory) {
+      if (!seen.has(s.id)) out.push(s);
+    }
+    return out.sort((a, b) =>
+      (b.decidedAt || b.submittedAt).localeCompare(a.decidedAt || a.submittedAt),
+    );
+  }, [apiHistory, sessionHistory]);
+
+  const todayPrefix = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const decidedToday = useMemo(
+    () =>
+      combinedHistory.filter(
+        (h) => (h.decidedAt ?? "").slice(0, 10) === todayPrefix,
+      ).length,
+    [combinedHistory, todayPrefix],
+  );
+
+  const oldestWait = useMemo(
+    () => (queue.length > 0 ? Math.max(0, ...queue.map((p) => p.waitDays)) : 0),
+    [queue],
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const rows = q
       ? queue.filter((p) =>
-          [p.propertyName, p.ownerName, p.city, p.id]
+          [p.propertyName, p.district || "", p.city, p.ownerName, p.ownerEmail]
             .join(" ")
             .toLowerCase()
-            .includes(q)
+            .includes(q),
         )
       : [...queue];
     rows.sort((a, b) => {
@@ -180,60 +290,123 @@ export default function AdminVerificationPage() {
     return rows;
   }, [queue, search, sort]);
 
-  const initialOf = (name: string) => name.trim().charAt(0).toUpperCase();
-
   const decide = async (decision: "approved" | "rejected", reason?: string) => {
     if (!review) return;
-    const currentReview = review;
-    recordDecision(currentReview, decision, adminName, reason);
-    setQueue((prev) => prev.filter((p) => p.id !== currentReview.id));
-    toast.success(
-      t("decidedToast", {
-        decision: t(`decided${decision === "approved" ? "Approved" : "Rejected"}`),
-        name: currentReview.propertyName,
-      })
-    );
-    setReview(null);
-
+    const current = review;
     try {
-      const res = await fetch(`/api/admin/verifications/${currentReview.id}`, {
+      const res = await fetch(`/api/admin/verifications/${current.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           decision: decision === "approved" ? "APPROVED" : "REJECTED",
-          ...(decision === "rejected" ? { reason: reason || "Data properti tidak memenuhi syarat verifikasi." } : {}),
+          ...(decision === "rejected"
+            ? { reason: reason || t("defaultRejectReason") }
+            : {}),
         }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        toast.error(err?.error?.message || "Gagal memperbarui status verifikasi di server.");
+        const err = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
+        toast.error(err?.error?.message || t("decidedErrorServer"));
+        return;
       }
+
+      const nowIso = new Date().toISOString();
+      setQueue((prev) => prev.filter((p) => p.id !== current.id));
+      setApiHistory((prev) => [
+        {
+          ...current,
+          decision,
+          decidedAt: nowIso,
+          decidedBy: adminName,
+          decidedByEmail: user?.email,
+          rejectionReason: decision === "rejected" ? reason : undefined,
+        },
+        ...prev,
+      ]);
+      toast.success(
+        t("decidedToast", {
+          decision: t(
+            decision === "approved" ? "decidedApproved" : "decidedRejected",
+          ),
+          name: current.propertyName,
+        }),
+      );
+      setReview(null);
     } catch {
-      toast.error("Gagal terhubung ke server saat menyimpan keputusan.");
+      toast.error(t("decidedErrorNetwork"));
     }
   };
 
+  const roleDisplay = user?.role === "owner" ? t("roleOwner") : t("roleUser");
+
   return (
-    <DashboardShell role="admin">
-      {/* Banner Deteksi Sesi Bukan Admin */}
-      {(!user || user.role !== "admin" || authError) && (
-        <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-5 text-amber-950">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+    <AdminPageShell
+      title={t("title")}
+      badge={
+        !loading ? (
+          <StatusBadge
+            color={queue.length > 0 ? "yellow" : "gray"}
+            className="tabular-nums"
+          >
+            {queue.length > 0
+              ? t("pendingBadge", { count: queue.length })
+              : t("badgeClear")}
+          </StatusBadge>
+        ) : null
+      }
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            href="/admin/verification/history"
+          >
+            {t("historyLink")}
+            <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={loadData}
+            disabled={loading}
+          >
+            <RefreshCw
+              className={cn("size-3.5", loading && "animate-spin")}
+              aria-hidden="true"
+            />
+            {t("refreshBtn")}
+          </Button>
+        </div>
+      }
+    >
+      {/* Non-admin warning banner */}
+      {(!user || user.role !== "admin" || authError === "auth") && (
+        <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950">
+          <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
             <div className="flex items-start gap-3">
-              <AlertCircle className="size-5 shrink-0 text-amber-600 mt-0.5" />
+              <AlertCircle
+                className="mt-0.5 size-5 shrink-0 text-amber-700"
+                aria-hidden="true"
+              />
               <div>
-                <h3 className="text-sm font-semibold text-amber-900">
+                <h3 className="text-sm font-semibold text-amber-950">
                   {user && user.role !== "admin"
-                    ? `Perhatian: Anda sedang login sebagai ${user.role === "owner" ? "Pemilik Kos" : "Pengguna"} (${user.email || user.name})`
-                    : "Memerlukan Hak Akses Admin"}
+                    ? t("nonAdminRole", {
+                        role: roleDisplay,
+                        identity: user.email || user.name,
+                      })
+                    : t("nonAdminNeed")}
                 </h3>
-                <p className="mt-1 text-xs text-amber-800 leading-relaxed">
-                  Antrean verifikasi kos hanya dapat dilihat dan diproses oleh akun <strong>Admin</strong>. Sesi pemilik kos tidak memiliki izin melihat antrean ini sehingga antrean terlihat kosong. Klik tombol di samping untuk beralih ke akun Admin.
+                <p className="mt-1 text-xs leading-relaxed text-amber-900">
+                  {t("nonAdminDesc")}
                 </p>
               </div>
             </div>
-            <button
+            <Button
               type="button"
+              size="sm"
               disabled={isSwitching}
               onClick={async () => {
                 setIsSwitching(true);
@@ -244,214 +417,460 @@ export default function AdminVerificationPage() {
                   setIsSwitching(false);
                 }
               }}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-800 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-amber-900 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
             >
-              {isSwitching ? "Mengalihkan Sesi..." : "Masuk sebagai Admin Demo"}
-            </button>
+              {isSwitching ? t("nonAdminSwitching") : t("nonAdminSwitch")}
+            </Button>
           </div>
         </div>
       )}
 
-      <div className="mb-6 flex items-center gap-3">
-        <h1 className="text-2xl font-medium tracking-tight text-nk-text">
-          {t("title")}
-        </h1>
-        {queue.length > 0 && (
-          <span className="rounded-full bg-nk-accent px-2.5 py-0.5 text-xs font-medium text-nk-text-inverse">
-            {t("pendingBadge", { count: queue.length })}
+      {authError === "server" && (
+        <div
+          role="alert"
+          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#EBC4C0] bg-[#FAEAE8] px-4 py-3 text-xs text-[#9C3B32]"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+            {t("loadErrorServer")}
           </span>
-        )}
-      </div>
-
-      {/* ringkasan - pola band-card seperti stat dashboard owner */}
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <QueueStat
-          label={t("statWaiting")}
-          value={String(queue.length)}
-          note={queue.length ? t("oldestNote", { count: oldestWait }) : t("empty")}
-          icon={Inbox}
-          tint={{ card: "bg-[#E8EFF8]", icon: "bg-[#D3E0F0] text-[#33517C]" }}
-        />
-        <QueueStat
-          label={t("statOldest")}
-          value={queue.length ? t("daysUnit", { count: oldestWait }) : "-"}
-          note={t("statOldestNote")}
-          icon={Hourglass}
-          tint={{ card: "bg-[#FBF3DC]", icon: "bg-[#F3E3B8] text-[#8A6A1F]" }}
-        />
-        <QueueStat
-          label={t("statDecidedToday")}
-          value={String(decidedToday)}
-          note={t("statDecidedTodayNote")}
-          icon={CheckCircle2}
-          tint={{ card: "bg-[#E9F4EC]", icon: "bg-[#CFE8D6] text-[#2F6B3C]" }}
-        />
-      </div>
-
-      {queue.length === 0 ? (
-        <Empty className="border border-dashed border-nk-border py-16">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <CheckCircle2 className="text-[#2F6B3C]" aria-hidden="true" />
-            </EmptyMedia>
-            <EmptyTitle>{t("empty")}</EmptyTitle>
-            <EmptyDescription>{t("emptySubtitle")}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <>
-          {/* toolbar cari + urutkan */}
-          <div className="mb-4 flex flex-wrap items-center gap-3">
-            <div className="relative min-w-56 flex-1">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted"
-                aria-hidden="true"
-              />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("searchPlaceholder")}
-                aria-label={t("searchPlaceholder")}
-                className="border-nk-border bg-nk-surface pl-9"
-              />
-            </div>
-            <Select value={sort} onValueChange={(v) => setSort(v as "oldest" | "newest")}>
-              <SelectTrigger className="w-fit min-w-44 border-nk-border bg-nk-surface" aria-label={t("sortLabel")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="oldest">{t("sortOldest")}</SelectItem>
-                <SelectItem value="newest">{t("sortNewest")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {filtered.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-nk-border px-4 py-10 text-center text-sm text-nk-text-muted">
-              {t("noSearch", { query: search })}
-            </p>
-          ) : (
-            <>
-              {/* desktop tabel */}
-              <div className="hidden overflow-hidden rounded-lg border border-nk-border bg-nk-surface lg:block">
-                <Table className="w-full text-sm">
-                  <TableHeader>
-                    <TableRow className="border-b border-nk-border text-left text-xs text-nk-text-muted">
-                      <TableHead className="px-4 py-3 font-medium">{t("colProperty")}</TableHead>
-                      <TableHead className="px-4 py-3 font-medium">{t("colOwner")}</TableHead>
-                      <TableHead className="px-4 py-3 font-medium">{t("colCity")}</TableHead>
-                      <TableHead className="px-4 py-3 font-medium">{t("colDate")}</TableHead>
-                      <TableHead className="px-4 py-3 font-medium">{t("colWaiting")}</TableHead>
-                      <TableHead className="px-4 py-3 font-medium">{t("colAction")}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filtered.map((p) => {
-                      const days = ageInDays(p.submittedAt);
-                      return (
-                        <TableRow key={p.id} className="border-b border-nk-border last:border-b-0">
-                          <TableCell className="px-4 py-3">
-                            <div className="flex items-center gap-2.5">
-                              <Avatar size="sm">
-                                <AvatarImage
-                                  src={getKosImage(p.propertySlug, "main")}
-                                  alt=""
-                                />
-                                <AvatarFallback className="bg-nk-warm text-nk-text">
-                                  {initialOf(p.propertyName)}
-                                </AvatarFallback>
-                              </Avatar>
-                              <div className="min-w-0">
-                                <p className="truncate font-medium text-nk-text">{p.propertyName}</p>
-                                <p className="font-mono text-[10px] text-nk-text-muted">{p.id}</p>
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell className="px-4 py-3 text-nk-text">{p.ownerName}</TableCell>
-                          <TableCell className="px-4 py-3 text-nk-text">{p.city}</TableCell>
-                          <TableCell className="px-4 py-3 text-nk-text-muted">
-                            {formatReviewDate(p.submittedAt, locale)}
-                          </TableCell>
-                          <TableCell className="px-4 py-3">
-                            <TooltipProvider>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <span
-                                    className={cn(
-                                      "inline-flex cursor-default items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums",
-                                      days >= 5
-                                        ? "bg-[#FAEAE8] text-[#9C3B32]"
-                                        : "bg-nk-warm text-nk-text-muted"
-                                    )}
-                                  >
-                                    <Clock className="size-3" aria-hidden="true" />
-                                    {t("daysUnit", { count: days })}
-                                  </span>
-                                </TooltipTrigger>
-                                <TooltipContent>{t("waitingTooltip", { days })}</TooltipContent>
-                              </Tooltip>
-                            </TooltipProvider>
-                          </TableCell>
-                          <TableCell className="px-4 py-3">
-                            <button
-                              type="button"
-                              onClick={() => setReview(p)}
-                              className="rounded-md border border-nk-border px-3 py-1.5 text-xs text-nk-text transition-colors hover:bg-nk-warm"
-                            >
-                              {t("review")}
-                            </button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-
-              {/* mobile cards */}
-              <div className="flex flex-col gap-3 lg:hidden">
-                {filtered.map((p) => {
-                  const days = ageInDays(p.submittedAt);
-                  return (
-                    <article key={p.id} className="rounded-lg border border-nk-border bg-nk-surface p-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-nk-text">{p.propertyName}</p>
-                          <p className="mt-0.5 text-xs text-nk-text-muted">
-                            {p.ownerName} · {p.city}
-                          </p>
-                          <p className="mt-0.5 text-xs text-nk-text-muted">
-                            {formatReviewDate(p.submittedAt, locale)}
-                          </p>
-                        </div>
-                        <span
-                          className={cn(
-                            "shrink-0 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums",
-                            days >= 5
-                              ? "bg-[#FAEAE8] text-[#9C3B32]"
-                              : "bg-nk-warm text-nk-text-muted"
-                          )}
-                        >
-                          {t("daysUnit", { count: days })}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setReview(p)}
-                        className="mt-3 w-full rounded-md border border-nk-border px-3 py-2 text-xs text-nk-text transition-colors hover:bg-nk-warm"
-                      >
-                        {t("review")}
-                      </button>
-                    </article>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </>
+          <Button variant="outline" size="sm" onClick={loadData}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            {t("retryBtn")}
+          </Button>
+        </div>
       )}
 
-      {/* modal review - data properti penuh + keputusan tersimpan ke riwayat */}
+      {/* Unified hairline-divided verification SLA & throughput summary */}
+      <section
+        aria-label={t("title")}
+        className="mb-8 grid grid-cols-1 divide-y divide-nk-border overflow-hidden rounded-lg border border-nk-border bg-nk-surface sm:grid-cols-2 sm:divide-x sm:divide-y lg:grid-cols-4 lg:divide-y-0"
+      >
+        <div className="px-5 py-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-nk-text-muted">
+              {t("statWaiting")}
+            </p>
+            {!loading && queue.length > 0 && (
+              <span
+                className="size-2 rounded-full bg-[#8A6A1F]"
+                aria-hidden="true"
+              />
+            )}
+          </div>
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
+            {loading ? "—" : queue.length}
+          </p>
+          <p className="mt-1 text-xs text-nk-text-muted tabular-nums">
+            {loading
+              ? "—"
+              : queue.length > 0
+                ? t("oldestNote", { count: oldestWait })
+                : t("badgeClear")}
+          </p>
+        </div>
+
+        <div className="px-5 py-4">
+          <p className="text-xs font-medium text-nk-text-muted">
+            {t("statOldest")}
+          </p>
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
+            {loading
+              ? "—"
+              : queue.length > 0
+                ? t("daysUnit", { count: oldestWait })
+                : "—"}
+          </p>
+          <p className="mt-1 text-xs text-nk-text-muted">
+            {queue.length > 0 ? t("statOldestNote") : t("statOldestClear")}
+          </p>
+        </div>
+
+        <div className="px-5 py-4">
+          <p className="text-xs font-medium text-nk-text-muted">
+            {t("statDecidedToday")}
+          </p>
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
+            {loading ? "—" : decidedToday}
+          </p>
+          <p className="mt-1 text-xs text-nk-text-muted">
+            {t("statDecidedTodayNote")}
+          </p>
+        </div>
+
+        <div className="px-5 py-4">
+          <p className="text-xs font-medium text-nk-text-muted">
+            {t("statTotalReviewed")}
+          </p>
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
+            {loading ? "—" : combinedHistory.length}
+          </p>
+          <p className="mt-1 text-xs text-nk-text-muted">
+            {t("statTotalReviewedNote")}
+          </p>
+        </div>
+      </section>
+
+      {/* Primary verification submission queue */}
+      <section className="mb-8 min-w-0 overflow-hidden rounded-lg border border-nk-border bg-nk-surface">
+        <div className="flex flex-col gap-4 border-b border-nk-border px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold tracking-tight text-nk-text">
+              {t("listTitle")}
+            </h2>
+            <p className="mt-0.5 text-xs text-nk-text-muted">
+              {t("listSubtitle")}
+            </p>
+          </div>
+
+          {queue.length > 0 && (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted"
+                  aria-hidden="true"
+                />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={t("searchPlaceholder")}
+                  aria-label={t("searchPlaceholder")}
+                  className="h-9 w-full pl-9 sm:w-64"
+                />
+              </div>
+
+              <Select
+                value={sort}
+                onValueChange={(v) => setSort(v as "oldest" | "newest")}
+              >
+                <SelectTrigger
+                  className="h-9 w-full border-nk-border bg-nk-surface sm:w-44"
+                  aria-label={t("sortLabel")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="oldest">{t("sortOldest")}</SelectItem>
+                  <SelectItem value="newest">{t("sortNewest")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+        </div>
+
+        {loading ? (
+          <div
+            aria-label={t("loadingLabel")}
+            className="divide-y divide-nk-border"
+          >
+            {[0, 1, 2].map((i) => (
+              <div
+                key={i}
+                className="flex items-center justify-between gap-4 px-5 py-4 animate-pulse"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="h-10 w-14 rounded-md bg-nk-warm" />
+                  <div className="space-y-2">
+                    <div className="h-3.5 w-44 rounded bg-nk-warm" />
+                    <div className="h-3 w-32 rounded bg-nk-warm/70" />
+                  </div>
+                </div>
+                <div className="hidden h-7 w-20 rounded-md bg-nk-warm sm:block" />
+              </div>
+            ))}
+          </div>
+        ) : queue.length === 0 ? (
+          <div className="px-6 py-14 text-center">
+            <CheckCircle2
+              className="mx-auto mb-2.5 size-6 text-[#2F6B3C]"
+              aria-hidden="true"
+            />
+            <p className="text-sm font-medium text-nk-text">{t("empty")}</p>
+            <p className="mx-auto mt-1 max-w-md text-xs text-nk-text-muted">
+              {t("emptySubtitle")}
+            </p>
+            <div className="mt-4">
+              <Button
+                variant="outline"
+                size="sm"
+                href="/admin/verification/history"
+              >
+                {t("viewHistory")}
+                <ArrowUpRight className="size-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        ) : filtered.length === 0 ? (
+          <p className="px-6 py-12 text-center text-sm text-nk-text-muted">
+            {t("noSearch", { query: search })}
+          </p>
+        ) : (
+          <>
+            {/* Mobile & tablet cards (<lg) */}
+            <div className="divide-y divide-nk-border lg:hidden">
+              {filtered.map((p) => {
+                const loc = [p.district, p.city].filter(Boolean).join(", ");
+                return (
+                  <article key={p.id} className="space-y-3 px-4 py-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={resolveCoverThumb(p)}
+                          alt={p.propertyName}
+                          width={52}
+                          height={40}
+                          onError={(e) => {
+                            const fallback = getKosImage(
+                              p.propertySlug || p.propertyName,
+                              "main",
+                            );
+                            if (
+                              e.currentTarget.src !==
+                              window.location.origin + fallback
+                            ) {
+                              e.currentTarget.src = fallback;
+                            }
+                          }}
+                          className="h-10 w-13 shrink-0 rounded-md object-cover ring-1 ring-nk-border"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-nk-text">
+                            {p.propertyName}
+                          </p>
+                          <p className="truncate text-xs text-nk-text-muted">
+                            {loc || "—"}
+                          </p>
+                        </div>
+                      </div>
+                      <StatusBadge
+                        color={
+                          p.waitDays >= 5
+                            ? "red"
+                            : p.waitDays >= 2
+                              ? "yellow"
+                              : "gray"
+                        }
+                        className="shrink-0 tabular-nums"
+                      >
+                        <Clock className="mr-1 size-3" aria-hidden="true" />
+                        {t("daysUnit", { count: p.waitDays })}
+                      </StatusBadge>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-xs text-nk-text-muted">
+                      <span className="truncate">{p.ownerName}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {formatReviewDate(p.submittedAt, locale)}
+                      </span>
+                    </div>
+
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      className="w-full"
+                      onClick={() => setReview(p)}
+                    >
+                      {t("review")}
+                    </Button>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Desktop table (lg+) */}
+            <div className="hidden min-w-0 lg:block">
+              <Table className="w-full table-fixed text-sm">
+                <TableHeader>
+                  <TableRow className="border-b border-nk-border bg-nk-bg/60 text-xs text-nk-text-muted hover:bg-transparent">
+                    <TableHead className="w-[34%] px-4 py-3 font-medium">
+                      {t("colProperty")}
+                    </TableHead>
+                    <TableHead className="w-[22%] px-3 py-3 font-medium">
+                      {t("colOwner")}
+                    </TableHead>
+                    <TableHead className="w-[16%] px-3 py-3 font-medium">
+                      {t("colCity")}
+                    </TableHead>
+                    <TableHead className="w-[11%] px-3 py-3 font-medium">
+                      {t("colDate")}
+                    </TableHead>
+                    <TableHead className="w-[9%] px-3 py-3 font-medium">
+                      {t("colWaiting")}
+                    </TableHead>
+                    <TableHead className="w-[8%] px-4 py-3 text-right font-medium">
+                      {t("colAction")}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((p) => {
+                    const priceNote =
+                      p.minPrice && p.minPrice > 0
+                        ? p.roomCount && p.roomCount > 0
+                          ? t("roomsFrom", {
+                              count: p.roomCount,
+                              price: formatIDR(p.minPrice),
+                            })
+                          : t("fromPrice", { price: formatIDR(p.minPrice) })
+                        : null;
+                    return (
+                      <TableRow
+                        key={p.id}
+                        className="border-b border-nk-border last:border-b-0 hover:bg-nk-warm/40"
+                      >
+                        <TableCell className="px-4 py-3.5">
+                          <div className="flex items-center gap-3">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={resolveCoverThumb(p)}
+                              alt={p.propertyName}
+                              width={52}
+                              height={40}
+                              onError={(e) => {
+                                const fallback = getKosImage(
+                                  p.propertySlug || p.propertyName,
+                                  "main",
+                                );
+                                if (
+                                  e.currentTarget.src !==
+                                  window.location.origin + fallback
+                                ) {
+                                  e.currentTarget.src = fallback;
+                                }
+                              }}
+                              className="h-10 w-13 shrink-0 rounded-md object-cover ring-1 ring-nk-border"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-nk-text">
+                                {p.propertyName}
+                              </p>
+                              <p className="truncate text-xs text-nk-text-muted">
+                                {priceNote || "—"}
+                              </p>
+                            </div>
+                          </div>
+                        </TableCell>
+
+                        <TableCell className="px-3 py-3.5">
+                          <p className="truncate font-medium text-nk-text">
+                            {p.ownerName}
+                          </p>
+                          <p className="truncate text-xs text-nk-text-muted">
+                            {p.ownerEmail}
+                          </p>
+                        </TableCell>
+
+                        <TableCell className="truncate px-3 py-3.5 text-nk-text-muted">
+                          {[p.district, p.city].filter(Boolean).join(", ") ||
+                            "—"}
+                        </TableCell>
+
+                        <TableCell className="px-3 py-3.5 whitespace-nowrap text-nk-text-muted tabular-nums">
+                          {formatReviewDate(p.submittedAt, locale)}
+                        </TableCell>
+
+                        <TableCell className="px-3 py-3.5">
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span
+                                  className={cn(
+                                    "inline-flex cursor-default items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums",
+                                    p.waitDays >= 5
+                                      ? "bg-[#FAEAE8] text-[#9C3B32]"
+                                      : p.waitDays >= 2
+                                        ? "bg-[#FBF3DC] text-[#8A6A1F]"
+                                        : "bg-nk-warm text-nk-text-muted",
+                                  )}
+                                >
+                                  <Clock className="size-3" aria-hidden="true" />
+                                  {t("daysUnit", { count: p.waitDays })}
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                {t("waitingTooltip", { days: p.waitDays })}
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                        </TableCell>
+
+                        <TableCell className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            className="whitespace-nowrap"
+                            onClick={() => setReview(p)}
+                          >
+                            {t("review")}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* Connected recent decisions context */}
+      {!loading && combinedHistory.length > 0 && (
+        <section className="min-w-0 overflow-hidden rounded-lg border border-nk-border bg-nk-surface">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-nk-border px-5 py-4">
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight text-nk-text">
+                {t("recentTitle")}
+              </h2>
+              <p className="mt-0.5 text-xs text-nk-text-muted">
+                {t("recentSubtitle")}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              href="/admin/verification/history"
+            >
+              {t("viewHistory")}
+              <ArrowUpRight className="size-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+          <div className="divide-y divide-nk-border">
+            {combinedHistory.slice(0, 4).map((h) => (
+              <div
+                key={`${h.id}-${h.decidedAt ?? "x"}`}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-nk-text">
+                    {h.propertyName}
+                  </p>
+                  <p className="truncate text-xs text-nk-text-muted">
+                    {[h.district, h.city].filter(Boolean).join(", ")} ·{" "}
+                    {h.ownerName}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 text-xs tabular-nums">
+                  <span className="text-nk-text-muted">
+                    {h.decidedAt
+                      ? formatReviewDate(h.decidedAt, locale)
+                      : "—"}
+                  </span>
+                  <StatusBadge
+                    color={h.decision === "approved" ? "green" : "red"}
+                  >
+                    {h.decision === "approved"
+                      ? th("statusApproved")
+                      : th("statusRejected")}
+                  </StatusBadge>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Property eligibility inspection modal */}
       <VerificationDetailDialog
         key={review?.id ?? "none"}
         entry={review}
@@ -459,6 +878,6 @@ export default function AdminVerificationPage() {
         onOpenChange={(o) => !o && setReview(null)}
         onDecide={decide}
       />
-    </DashboardShell>
+    </AdminPageShell>
   );
 }
