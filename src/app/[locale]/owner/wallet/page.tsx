@@ -1,26 +1,66 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import DashboardShell from "@/components/DashboardShell";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
-import { toast } from "@/hooks/use-toast";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
 import {
+  AlertCircle,
   ArrowDownLeft,
   ArrowUpRight,
-  CheckCircle2,
   Clock,
   Coins,
-  CreditCard,
-  DollarSign,
-  HelpCircle,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Wallet,
-  XCircle,
 } from "lucide-react";
+import DashboardShell from "@/components/DashboardShell";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "@/hooks/use-toast";
 import { formatIDR } from "@/lib/utils";
+
+const MIN_WITHDRAWAL_AMOUNT = 50_000;
+
+const BANK_OPTIONS = [
+  { value: "BCA", label: "Bank Central Asia (BCA)" },
+  { value: "Mandiri", label: "Bank Mandiri" },
+  { value: "BRI", label: "Bank Rakyat Indonesia (BRI)" },
+  { value: "BNI", label: "Bank Negara Indonesia (BNI)" },
+  { value: "BSI", label: "Bank Syariah Indonesia (BSI)" },
+  { value: "Jago", label: "Bank Jago" },
+  { value: "SeaBank", label: "SeaBank" },
+  { value: "CIMB", label: "CIMB Niaga" },
+  { value: "Permata", label: "Bank Permata" },
+] as const;
+
+type WalletTab = "transactions" | "payouts";
 
 interface WalletTransactionItem {
   id: string;
@@ -56,65 +96,177 @@ interface WalletData {
   payouts: PayoutItem[];
 }
 
+function WalletSkeleton() {
+  return (
+    <div aria-busy="true" className="space-y-6">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <Card className="rounded-xl border-[#E5E4DE] p-6 xl:col-span-7">
+          <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
+            <div className="space-y-3">
+              <Skeleton className="h-3.5 w-44" />
+              <Skeleton className="h-9 w-56" />
+              <Skeleton className="h-3.5 w-72 max-w-full" />
+            </div>
+            <Skeleton className="h-10 w-36 rounded-lg" />
+          </div>
+        </Card>
+        <Card className="divide-y divide-[#F1EFE9] rounded-xl border-[#E5E4DE] xl:col-span-5">
+          <div className="space-y-2 p-5">
+            <Skeleton className="h-3.5 w-32" />
+            <Skeleton className="h-7 w-40" />
+            <Skeleton className="h-3 w-64 max-w-full" />
+          </div>
+          <div className="space-y-2 p-5">
+            <Skeleton className="h-3.5 w-28" />
+            <Skeleton className="h-7 w-36" />
+            <Skeleton className="h-3 w-48 max-w-full" />
+          </div>
+        </Card>
+      </div>
+
+      <Card className="overflow-hidden rounded-xl border-[#E5E4DE]">
+        <CardHeader className="flex-row items-center justify-between gap-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-3.5">
+          <Skeleton className="h-9 w-80 max-w-full rounded-lg" />
+          <Skeleton className="h-8 w-24 rounded-lg" />
+        </CardHeader>
+        <CardContent className="divide-y divide-nk-border p-0">
+          {[0, 1, 2, 3].map((row) => (
+            <div key={row} className="flex items-center justify-between gap-4 px-5 py-4">
+              <div className="space-y-1.5">
+                <Skeleton className="h-3.5 w-28" />
+                <Skeleton className="h-4 w-56 max-w-full" />
+              </div>
+              <Skeleton className="h-6 w-24 rounded-full" />
+              <Skeleton className="h-4 w-24" />
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 export default function OwnerWalletPage() {
+  const t = useTranslations("owner.walletPage");
+  const locale = useLocale();
+  const dateLocale = locale === "id" ? "id-ID" : "en-GB";
+
   const [data, setData] = useState<WalletData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [payoutModalOpen, setPayoutModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"transactions" | "payouts">("transactions");
+  const [activeTab, setActiveTab] = useState<WalletTab>("transactions");
 
-  // Payout form state
   const [amount, setAmount] = useState("");
   const [bankName, setBankName] = useState("BCA");
   const [accountNumber, setAccountNumber] = useState("");
   const [accountHolder, setAccountHolder] = useState("");
 
-  const loadWallet = async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch("/api/wallet");
-      if (res.ok) {
-        const json = await res.json();
-        setData(json.data);
-        if (json.data?.payouts?.length > 0) {
-          const last = json.data.payouts[0];
-          setBankName((prev) => (prev ? prev : (last.bankName || "BCA")));
-          setAccountNumber((prev) => (prev ? prev : (last.accountNumber || "")));
-          setAccountHolder((prev) => (prev ? prev : (last.accountHolder || "")));
+  const applyWalletResponse = useCallback((wallet: WalletData) => {
+    setData(wallet);
+    if (wallet.payouts?.length > 0) {
+      const last = wallet.payouts[0];
+      setBankName((prev) => prev || last.bankName || "BCA");
+      setAccountNumber((prev) => prev || last.accountNumber || "");
+      setAccountHolder((prev) => prev || last.accountHolder || "");
+    }
+  }, []);
+
+  const fetchWalletData = useCallback(async (signal?: AbortSignal) => {
+    const res = await fetch("/api/wallet", { cache: "no-store", signal });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const json = await res.json();
+    if (!json?.data) {
+      throw new Error("Invalid wallet payload");
+    }
+    return json.data as WalletData;
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchWalletData(controller.signal)
+      .then((wallet) => {
+        applyWalletResponse(wallet);
+        setLoadError(false);
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          console.error("Failed to load wallet:", err);
+          setLoadError(true);
         }
-      }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [fetchWalletData, applyWalletResponse]);
+
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      const wallet = await fetchWalletData();
+      applyWalletResponse(wallet);
+      setLoadError(false);
     } catch (err) {
-      console.error("Failed to load wallet", err);
+      console.error("Failed to refresh wallet:", err);
+      setLoadError(true);
     } finally {
+      setIsRefreshing(false);
       setIsLoading(false);
     }
   };
 
-  useEffect(() => {
-    loadWallet();
-  }, []);
+  const settledPayouts = useMemo(
+    () => (data?.payouts ?? []).filter((p) => p.status === "COMPLETED"),
+    [data?.payouts],
+  );
 
-  const totalWithdrawn = useMemo(() => {
-    if (!data?.payouts) return 0;
-    return data.payouts
-      .filter((p) => p.status === "COMPLETED")
-      .reduce((sum, p) => sum + p.amount, 0);
-  }, [data?.payouts]);
+  const pendingPayouts = useMemo(
+    () => (data?.payouts ?? []).filter((p) => p.status === "PENDING"),
+    [data?.payouts],
+  );
+
+  const totalWithdrawn = useMemo(
+    () => settledPayouts.reduce((sum, p) => sum + p.amount, 0),
+    [settledPayouts],
+  );
+
+  const pendingPayoutAmount = useMemo(
+    () => pendingPayouts.reduce((sum, p) => sum + p.amount, 0),
+    [pendingPayouts],
+  );
+
+  const formatDateTime = (iso: string) =>
+    new Date(iso).toLocaleDateString(dateLocale, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
 
   const handlePayoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const numAmount = Number(amount);
-    if (isNaN(numAmount) || numAmount < 50000) {
-      toast.error("Nominal penarikan minimal adalah Rp 50.000");
+    if (Number.isNaN(numAmount) || numAmount < MIN_WITHDRAWAL_AMOUNT) {
+      toast.error(t("errMinAmount"));
       return;
     }
     if (numAmount > (data?.balance || 0)) {
-      toast.error("Nominal penarikan melebihi saldo aktif Anda");
+      toast.error(t("errExceeds"));
       return;
     }
     if (!bankName.trim() || !accountNumber.trim() || !accountHolder.trim()) {
-      toast.error("Harap lengkapi informasi rekening bank");
+      toast.error(t("errBankRequired"));
       return;
     }
 
@@ -125,480 +277,688 @@ export default function OwnerWalletPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           amount: numAmount,
-          bankName,
-          accountNumber,
-          accountHolder,
+          bankName: bankName.trim(),
+          accountNumber: accountNumber.trim(),
+          accountHolder: accountHolder.trim(),
         }),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(json.error?.message || "Gagal mengajukan penarikan dana");
+        throw new Error(json?.error?.message || t("errGeneric"));
       }
 
-      toast.success("Permohonan penarikan dana berhasil diajukan dan sedang diproses admin!");
+      toast.success(t("successPayout"));
       setPayoutModalOpen(false);
       setAmount("");
-      loadWallet();
-    } catch (err: any) {
-      toast.error(err.message || "Terjadi kesalahan");
+      await handleRefresh();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : t("errGeneric"));
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const getStatusBadge = (status: string, type?: string) => {
+  const renderStatusBadge = (status: string, type?: string) => {
     if (type === "EARNING_HOLD" && status === "PENDING") {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-          <Clock className="w-3 h-3" /> Tertahan (Cair H+1)
-        </span>
+        <StatusBadge color="yellow" className="gap-1">
+          <Clock className="size-3" aria-hidden="true" />
+          {t("statusHold")}
+        </StatusBadge>
       );
     }
     switch (status) {
       case "COMPLETED":
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <CheckCircle2 className="w-3 h-3" /> Berhasil
-          </span>
-        );
+        return <StatusBadge color="green">{t("statusCompleted")}</StatusBadge>;
       case "PENDING":
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-            <Clock className="w-3 h-3" /> Menunggu
-          </span>
+          <StatusBadge color="yellow" className="gap-1">
+            <Clock className="size-3" aria-hidden="true" />
+            {t("statusPending")}
+          </StatusBadge>
         );
       case "REJECTED":
       case "CANCELLED":
-        return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-            <XCircle className="w-3 h-3" /> Ditolak / Dibatalkan
-          </span>
-        );
+        return <StatusBadge color="red">{t("statusRejected")}</StatusBadge>;
       default:
-        return (
-          <span className="inline-flex items-center px-2.5 py-0.5 text-xs font-medium bg-neutral-100 text-neutral-800">
-            {status}
-          </span>
-        );
+        return <StatusBadge color="gray">{status}</StatusBadge>;
     }
   };
 
   const getTypeLabel = (type: string) => {
     switch (type) {
       case "EARNING_HOLD":
-        return "Escrow Sewa (Ditahan)";
+        return t("typeEarningHold");
       case "ESCROW_RELEASE":
-        return "Pelepasan Escrow H+1";
+        return t("typeEscrowRelease");
       case "WITHDRAWAL":
-        return "Penarikan Dana (Payout)";
+        return t("typeWithdrawal");
       case "RENT_REFUND":
-        return "Refund Sewa";
+        return t("typeRentRefund");
       case "DEPOSIT_REFUND":
-        return "Refund Deposit";
+        return t("typeDepositRefund");
       case "DAMAGE_COMPENSATION":
-        return "Kompensasi Kerusakan";
+        return t("typeDamageComp");
       default:
         return type;
     }
   };
 
+  const activeBalance = data?.balance ?? 0;
+  const heldBalance = data?.heldBalance ?? 0;
+  const canWithdraw = Boolean(data) && activeBalance >= MIN_WITHDRAWAL_AMOUNT;
+
   return (
     <DashboardShell role="owner">
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        {/* Page Header */}
+        <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-neutral-900">Dompet & Saldo</h1>
-            <p className="text-sm text-neutral-500 mt-1">
-              Kelola saldo hasil sewa kos, pantau escrow check-in H+1, dan ajukan penarikan dana ke rekening bank.
+            <h1 className="text-2xl font-semibold tracking-[-0.02em] text-nk-text sm:text-[28px]">
+              {t("title")}
+            </h1>
+            <p className="mt-1 max-w-2xl text-sm text-nk-text-muted">
+              {t("subtitle")}
             </p>
           </div>
-          <button
+
+          <Button
+            type="button"
+            variant="primary"
             onClick={() => setPayoutModalOpen(true)}
-            disabled={!data || data.balance < 50000}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-neutral-900 text-white text-sm font-semibold hover:bg-neutral-800 transition disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled={!canWithdraw}
+            className="w-full sm:w-auto"
           >
-            <Coins className="w-4 h-4" />
-            Tarik Saldo
-          </button>
-        </div>
+            <Coins className="size-4" aria-hidden="true" />
+            {t("withdrawBtn")}
+          </Button>
+        </header>
 
-        {/* Top Metric Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {/* Card 1: Saldo Aktif */}
-          <div className="p-5 border border-neutral-200 bg-white shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-                Saldo Aktif (Siap Ditarik)
-              </span>
-              <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                <Wallet className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-4">
-              <div className="text-2xl sm:text-3xl font-extrabold text-neutral-900">
-                {isLoading ? "..." : formatIDR(data?.balance || 0)}
-              </div>
-              <p className="text-xs text-neutral-500 mt-1">
-                Saldo yang sudah siap dicairkan ke rekening bank Anda.
-              </p>
-            </div>
-          </div>
-
-          {/* Card 2: Saldo Tertahan (Escrow) */}
-          <div className="p-5 border border-neutral-200 bg-white shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500 flex items-center gap-1">
-                Saldo Tertahan (Escrow)
-                <span title="Dana sewa ditahan platform dan otomatis cair ke Saldo Aktif pada H+1 setelah penyewa sukses check-in.">
-                  <HelpCircle className="w-3.5 h-3.5 text-neutral-400 cursor-help" />
-                </span>
-              </span>
-              <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
-                <Clock className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-4">
-              <div className="text-2xl sm:text-3xl font-extrabold text-amber-600">
-                {isLoading ? "..." : formatIDR(data?.heldBalance || 0)}
-              </div>
-              <p className="text-xs text-neutral-500 mt-1">
-                Cair otomatis H+1 setelah penyewa Check-in di kos.
-              </p>
-            </div>
-          </div>
-
-          {/* Card 3: Total Dicairkan */}
-          <div className="p-5 border border-neutral-200 bg-white shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-                Total Telah Ditarik
-              </span>
-              <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-4">
-              <div className="text-2xl sm:text-3xl font-extrabold text-neutral-900">
-                {isLoading ? "..." : formatIDR(totalWithdrawn)}
-              </div>
-              <p className="text-xs text-neutral-500 mt-1">
-                Akumulasi penarikan dana yang telah berhasil ditransfer.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Tabs for Transactions & Payouts */}
-        <div className="border border-neutral-200 bg-white shadow-sm">
-          <Tabs
-            value={activeTab}
-            onValueChange={(val) => setActiveTab(val as any)}
-            className="w-full"
+        {/* Error Alert */}
+        {loadError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EBC4C0] bg-[#FAEAE8] px-4 py-3 text-xs text-[#9C3B32]"
           >
-            <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
-              <TabsList className="bg-neutral-100 p-1">
-                <TabsTrigger value="transactions" className="text-xs font-semibold">
-                  Riwayat Mutasi Saldo
-                </TabsTrigger>
-                <TabsTrigger value="payouts" className="text-xs font-semibold">
-                  Riwayat Penarikan Dana ({data?.payouts?.length || 0})
-                </TabsTrigger>
-              </TabsList>
-            </div>
+            <span className="flex items-center gap-2 font-medium">
+              <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+              {t("loadError")}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleRefresh}
+              disabled={isRefreshing}
+            >
+              <RefreshCw
+                className={isRefreshing ? "size-3.5 animate-spin" : "size-3.5"}
+                aria-hidden="true"
+              />
+              {t("retryBtn")}
+            </Button>
+          </div>
+        )}
 
-            {/* TAB 1: MUTASI SALDO */}
-            {activeTab === "transactions" && (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-neutral-50">
-                      <TableHead className="text-xs font-semibold text-neutral-600">Tanggal</TableHead>
-                      <TableHead className="text-xs font-semibold text-neutral-600">Kategori</TableHead>
-                      <TableHead className="text-xs font-semibold text-neutral-600">Keterangan</TableHead>
-                      <TableHead className="text-xs font-semibold text-neutral-600">Status</TableHead>
-                      <TableHead className="text-xs font-semibold text-neutral-600 text-right">Nominal</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {isLoading ? (
-                      <TableRow>
-                        <TableCell colSpan={5} className="text-center py-10 text-neutral-400">
-                          <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2" />
-                          Memuat mutasi saldo...
-                        </TableCell>
-                      </TableRow>
-                    ) : !data?.transactions || data.transactions.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={5} className="text-center py-10 text-neutral-400 text-sm">
-                          Belum ada aktivitas mutasi transaksi.
-                        </TableCell>
-                      </TableRow>
+        {isLoading ? (
+          <WalletSkeleton />
+        ) : (
+          <>
+            {/* Asymmetric Balance Overview */}
+            <section
+              aria-label={t("title")}
+              className="grid grid-cols-1 gap-4 xl:grid-cols-12"
+            >
+              {/* Primary Balance Ledger */}
+              <div className="flex flex-col justify-between rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 shadow-[0_1px_2px_rgba(28,25,23,0.04)] xl:col-span-7">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-nk-text-muted">
+                      {t("availableLabel")}
+                    </p>
+                    <p className="mt-2.5 text-3xl font-semibold tracking-[-0.03em] text-nk-text tabular-nums sm:text-4xl">
+                      {formatIDR(activeBalance)}
+                    </p>
+                  </div>
+
+                  {pendingPayouts.length > 0 && (
+                    <StatusBadge color="yellow" className="shrink-0 tabular-nums">
+                      {t("pendingPayoutChip", {
+                        count: pendingPayouts.length,
+                        amount: formatIDR(pendingPayoutAmount),
+                      })}
+                    </StatusBadge>
+                  )}
+                </div>
+
+                <div className="mt-6 space-y-3 border-t border-[#F1EFE9] pt-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-nk-text-muted">{t("savedBankLabel")}</span>
+                    <span className="font-medium text-nk-text tabular-nums">
+                      {data?.payouts?.[0]
+                        ? `${data.payouts[0].bankName} · ${data.payouts[0].accountNumber} (${data.payouts[0].accountHolder})`
+                        : t("noSavedBank")}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-nk-text-muted">
+                    <span>{t("availableRule")}</span>
+                    {!canWithdraw && (
+                      <span className="font-medium text-[#8A6A1F]">
+                        {t("availableMinHint")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Secondary Escrow & Disbursed Telemetry */}
+              <div className="divide-y divide-[#F1EFE9] rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)] xl:col-span-5">
+                <div className="p-5">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <p className="text-xs font-medium text-nk-text-muted">
+                      {t("escrowLabel")}
+                    </p>
+                    <span className="text-xs font-medium text-[#8A6A1F]">
+                      H+1 Escrow
+                    </span>
+                  </div>
+                  <p className="mt-2 text-2xl font-semibold tracking-tight text-[#8A6A1F] tabular-nums">
+                    {formatIDR(heldBalance)}
+                  </p>
+                  <p className="mt-1.5 text-xs leading-relaxed text-nk-text-muted">
+                    {t("escrowNote")}
+                  </p>
+                </div>
+
+                <div className="p-5">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <p className="text-xs font-medium text-nk-text-muted">
+                      {t("withdrawnLabel")}
+                    </p>
+                    <ShieldCheck
+                      className="size-4 shrink-0 text-[#2F6B3C]"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <p className="mt-2 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
+                    {formatIDR(totalWithdrawn)}
+                  </p>
+                  <p className="mt-1.5 text-xs text-nk-text-muted tabular-nums">
+                    {t("withdrawnNote", { count: settledPayouts.length })}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* Unified Ledger Card */}
+            <section className="overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+              <Tabs
+                value={activeTab}
+                onValueChange={(val) => {
+                  if (val === "transactions" || val === "payouts") {
+                    setActiveTab(val);
+                  }
+                }}
+                className="w-full"
+              >
+                <div className="flex flex-col gap-3 border-b border-nk-border bg-[#FAF8F4] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <TabsList className="h-auto w-fit rounded-lg border border-nk-border bg-nk-surface p-1">
+                    <TabsTrigger
+                      value="transactions"
+                      className="rounded-md px-3.5 py-1.5 text-xs font-medium text-nk-text-muted data-[state=active]:bg-nk-accent data-[state=active]:text-nk-text-inverse"
+                    >
+                      {t("tabTransactions")}
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="payouts"
+                      className="rounded-md px-3.5 py-1.5 text-xs font-medium text-nk-text-muted tabular-nums data-[state=active]:bg-nk-accent data-[state=active]:text-nk-text-inverse"
+                    >
+                      {t("tabPayouts", { count: data?.payouts?.length || 0 })}
+                    </TabsTrigger>
+                  </TabsList>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleRefresh}
+                    disabled={isRefreshing}
+                    className="w-fit"
+                  >
+                    <RefreshCw
+                      className={isRefreshing ? "size-3.5 animate-spin" : "size-3.5"}
+                      aria-hidden="true"
+                    />
+                    {t("refreshBtn")}
+                  </Button>
+                </div>
+
+                {/* TAB 1: BALANCE MUTATION LEDGER */}
+                {activeTab === "transactions" && (
+                  <>
+                    {!data?.transactions || data.transactions.length === 0 ? (
+                      <div className="px-6 py-14 text-center">
+                        <Wallet
+                          className="mx-auto size-8 text-nk-text-muted/60"
+                          aria-hidden="true"
+                        />
+                        <p className="mt-3 text-sm font-medium text-nk-text">
+                          {t("emptyTxTitle")}
+                        </p>
+                        <p className="mx-auto mt-1 max-w-sm text-xs text-nk-text-muted">
+                          {t("emptyTxDesc")}
+                        </p>
+                      </div>
                     ) : (
-                      data.transactions.map((tx) => {
-                        const isCredit =
-                          tx.type === "ESCROW_RELEASE" ||
-                          tx.type === "RENT_REFUND" ||
-                          tx.type === "DAMAGE_COMPENSATION";
-                        const isHold = tx.type === "EARNING_HOLD";
+                      <>
+                        {/* Desktop Table */}
+                        <div className="hidden overflow-x-auto md:block">
+                          <Table>
+                            <TableHeader>
+                              <TableRow className="border-b border-nk-border bg-[#FAF8F4]/60 text-xs text-nk-text-muted hover:bg-transparent">
+                                <TableHead className="px-5 py-3 font-medium">
+                                  {t("colDate")}
+                                </TableHead>
+                                <TableHead className="px-4 py-3 font-medium">
+                                  {t("colCategory")}
+                                </TableHead>
+                                <TableHead className="px-4 py-3 font-medium">
+                                  {t("colDescription")}
+                                </TableHead>
+                                <TableHead className="px-4 py-3 font-medium">
+                                  {t("colStatus")}
+                                </TableHead>
+                                <TableHead className="px-5 py-3 text-right font-medium">
+                                  {t("colAmount")}
+                                </TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {data.transactions.map((tx) => {
+                                const isCredit =
+                                  tx.type === "ESCROW_RELEASE" ||
+                                  tx.type === "RENT_REFUND" ||
+                                  tx.type === "DAMAGE_COMPENSATION";
+                                const isHold = tx.type === "EARNING_HOLD";
 
-                        return (
-                          <TableRow key={tx.id} className="hover:bg-neutral-50 transition">
-                            <TableCell className="text-xs text-neutral-500 whitespace-nowrap">
-                              {new Date(tx.createdAt).toLocaleDateString("id-ID", {
-                                day: "numeric",
-                                month: "short",
-                                year: "numeric",
-                                hour: "2-digit",
-                                minute: "2-digit",
+                                return (
+                                  <TableRow
+                                    key={tx.id}
+                                    className="border-b border-[#F1EFE9] transition-colors last:border-b-0 hover:bg-[#FAF8F4]/70"
+                                  >
+                                    <TableCell className="whitespace-nowrap px-5 py-3.5 text-xs text-nk-text-muted tabular-nums">
+                                      {formatDateTime(tx.createdAt)}
+                                    </TableCell>
+                                    <TableCell className="whitespace-nowrap px-4 py-3.5 text-xs font-medium text-nk-text">
+                                      {getTypeLabel(tx.type)}
+                                    </TableCell>
+                                    <TableCell className="max-w-lg px-4 py-3.5 text-xs text-nk-text-muted">
+                                      <p className="leading-relaxed text-nk-text">
+                                        {tx.description}
+                                      </p>
+                                      {tx.payoutEligibleAt && tx.status === "PENDING" && (
+                                        <p className="mt-0.5 text-[11px] font-medium text-[#8A6A1F] tabular-nums">
+                                          {t("etaRelease", {
+                                            date: formatDateTime(tx.payoutEligibleAt),
+                                          })}
+                                        </p>
+                                      )}
+                                    </TableCell>
+                                    <TableCell className="whitespace-nowrap px-4 py-3.5">
+                                      {renderStatusBadge(tx.status, tx.type)}
+                                    </TableCell>
+                                    <TableCell className="whitespace-nowrap px-5 py-3.5 text-right text-sm font-semibold tabular-nums">
+                                      {isHold ? (
+                                        <span className="inline-flex items-center justify-end gap-1 text-[#8A6A1F]">
+                                          <Clock className="size-3.5" aria-hidden="true" />
+                                          {formatIDR(tx.amount)}
+                                        </span>
+                                      ) : isCredit ? (
+                                        <span className="inline-flex items-center justify-end gap-1 text-[#2F6B3C]">
+                                          <ArrowDownLeft className="size-3.5" aria-hidden="true" />
+                                          +{formatIDR(tx.amount)}
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center justify-end gap-1 text-nk-text">
+                                          <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                                          -{formatIDR(tx.amount)}
+                                        </span>
+                                      )}
+                                    </TableCell>
+                                  </TableRow>
+                                );
                               })}
-                            </TableCell>
-                            <TableCell className="text-xs font-medium text-neutral-700 whitespace-nowrap">
-                              {getTypeLabel(tx.type)}
-                            </TableCell>
-                            <TableCell className="text-xs text-neutral-600 max-w-xs truncate">
-                              {tx.description}
-                              {tx.payoutEligibleAt && tx.status === "PENDING" && (
-                                <div className="text-[11px] text-amber-600 mt-0.5">
-                                  Estimasi rilis:{" "}
-                                  {new Date(tx.payoutEligibleAt).toLocaleDateString("id-ID", {
-                                    day: "numeric",
-                                    month: "short",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
+                            </TableBody>
+                          </Table>
+                        </div>
+
+                        {/* Mobile Card List */}
+                        <div className="divide-y divide-[#F1EFE9] md:hidden">
+                          {data.transactions.map((tx) => {
+                            const isCredit =
+                              tx.type === "ESCROW_RELEASE" ||
+                              tx.type === "RENT_REFUND" ||
+                              tx.type === "DAMAGE_COMPENSATION";
+                            const isHold = tx.type === "EARNING_HOLD";
+
+                            return (
+                              <article key={tx.id} className="space-y-2 px-4 py-4">
+                                <div className="flex items-start justify-between gap-3">
+                                  <div>
+                                    <p className="text-xs font-semibold text-nk-text">
+                                      {getTypeLabel(tx.type)}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-nk-text-muted tabular-nums">
+                                      {formatDateTime(tx.createdAt)}
+                                    </p>
+                                  </div>
+                                  <span
+                                    className={`text-sm font-semibold tabular-nums ${
+                                      isHold
+                                        ? "text-[#8A6A1F]"
+                                        : isCredit
+                                          ? "text-[#2F6B3C]"
+                                          : "text-nk-text"
+                                    }`}
+                                  >
+                                    {isHold
+                                      ? formatIDR(tx.amount)
+                                      : `${isCredit ? "+" : "-"}${formatIDR(tx.amount)}`}
+                                  </span>
                                 </div>
-                              )}
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap">{getStatusBadge(tx.status, tx.type)}</TableCell>
-                            <TableCell className="text-right whitespace-nowrap font-semibold text-sm">
-                              {isHold ? (
-                                <span className="text-amber-600 flex items-center justify-end gap-1">
-                                  <Clock className="w-3.5 h-3.5" />
-                                  {formatIDR(tx.amount)}
-                                </span>
-                              ) : isCredit ? (
-                                <span className="text-emerald-600 flex items-center justify-end gap-1">
-                                  <ArrowDownLeft className="w-3.5 h-3.5" />
-                                  +{formatIDR(tx.amount)}
-                                </span>
-                              ) : (
-                                <span className="text-neutral-900 flex items-center justify-end gap-1">
-                                  <ArrowUpRight className="w-3.5 h-3.5" />
-                                  -{formatIDR(tx.amount)}
-                                </span>
-                              )}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })
+                                <p className="text-xs leading-relaxed text-nk-text-muted">
+                                  {tx.description}
+                                </p>
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                  {renderStatusBadge(tx.status, tx.type)}
+                                  {tx.payoutEligibleAt && tx.status === "PENDING" && (
+                                    <span className="text-[11px] font-medium text-[#8A6A1F] tabular-nums">
+                                      {t("etaRelease", {
+                                        date: formatDateTime(tx.payoutEligibleAt),
+                                      })}
+                                    </span>
+                                  )}
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      </>
                     )}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
+                  </>
+                )}
 
-            {/* TAB 2: RIWAYAT PENARIKAN DANA */}
-            {activeTab === "payouts" && (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-neutral-50">
-                      <TableHead className="text-xs font-semibold text-neutral-600">Tanggal Pengajuan</TableHead>
-                      <TableHead className="text-xs font-semibold text-neutral-600">Rekening Tujuan</TableHead>
-                      <TableHead className="text-xs font-semibold text-neutral-600">Nominal</TableHead>
-                      <TableHead className="text-xs font-semibold text-neutral-600">Status</TableHead>
-                      <TableHead className="text-xs font-semibold text-neutral-600">Keterangan / No. Ref</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {isLoading ? (
-                      <TableRow>
-                        <TableCell colSpan={5} className="text-center py-10 text-neutral-400">
-                          <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2" />
-                          Memuat data penarikan...
-                        </TableCell>
-                      </TableRow>
-                    ) : !data?.payouts || data.payouts.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={5} className="text-center py-10 text-neutral-400 text-sm">
-                          Belum pernah mengajukan penarikan dana.
-                        </TableCell>
-                      </TableRow>
+                {/* TAB 2: PAYOUT HISTORY */}
+                {activeTab === "payouts" && (
+                  <>
+                    {!data?.payouts || data.payouts.length === 0 ? (
+                      <div className="px-6 py-14 text-center">
+                        <Coins
+                          className="mx-auto size-8 text-nk-text-muted/60"
+                          aria-hidden="true"
+                        />
+                        <p className="mt-3 text-sm font-medium text-nk-text">
+                          {t("emptyPayoutTitle")}
+                        </p>
+                        <p className="mx-auto mt-1 max-w-sm text-xs text-nk-text-muted">
+                          {t("emptyPayoutDesc")}
+                        </p>
+                      </div>
                     ) : (
-                      data.payouts.map((p) => (
-                        <TableRow key={p.id} className="hover:bg-neutral-50 transition">
-                          <TableCell className="text-xs text-neutral-500 whitespace-nowrap">
-                            {new Date(p.createdAt).toLocaleDateString("id-ID", {
-                              day: "numeric",
-                              month: "short",
-                              year: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </TableCell>
-                          <TableCell className="text-xs text-neutral-800 whitespace-nowrap">
-                            <div className="font-semibold">{p.bankName} - {p.accountNumber}</div>
-                            <div className="text-neutral-500 text-[11px]">a.n. {p.accountHolder}</div>
-                          </TableCell>
-                          <TableCell className="text-xs font-bold text-neutral-900 whitespace-nowrap">
-                            {formatIDR(p.amount)}
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap">{getStatusBadge(p.status)}</TableCell>
-                          <TableCell className="text-xs text-neutral-600">
-                            {p.referenceNumber && (
-                              <div className="font-mono text-[11px] text-neutral-700">
-                                Ref: {p.referenceNumber}
-                              </div>
-                            )}
-                            {p.adminNote && (
-                              <div className="text-[11px] text-neutral-500 mt-0.5">{p.adminNote}</div>
-                            )}
-                            {!p.referenceNumber && !p.adminNote && (
-                              <span className="text-neutral-400 text-[11px]">Menunggu verifikasi admin</span>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          </Tabs>
-        </div>
+                      <>
+                        {/* Desktop Table */}
+                        <div className="hidden overflow-x-auto md:block">
+                          <Table>
+                            <TableHeader>
+                              <TableRow className="border-b border-nk-border bg-[#FAF8F4]/60 text-xs text-nk-text-muted hover:bg-transparent">
+                                <TableHead className="px-5 py-3 font-medium">
+                                  {t("colRequestDate")}
+                                </TableHead>
+                                <TableHead className="px-4 py-3 font-medium">
+                                  {t("colBankAccount")}
+                                </TableHead>
+                                <TableHead className="px-4 py-3 text-right font-medium">
+                                  {t("colAmount")}
+                                </TableHead>
+                                <TableHead className="px-4 py-3 font-medium">
+                                  {t("colStatus")}
+                                </TableHead>
+                                <TableHead className="px-5 py-3 font-medium">
+                                  {t("colReference")}
+                                </TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {data.payouts.map((p) => (
+                                <TableRow
+                                  key={p.id}
+                                  className="border-b border-[#F1EFE9] transition-colors last:border-b-0 hover:bg-[#FAF8F4]/70"
+                                >
+                                  <TableCell className="whitespace-nowrap px-5 py-3.5 text-xs text-nk-text-muted tabular-nums">
+                                    {formatDateTime(p.createdAt)}
+                                  </TableCell>
+                                  <TableCell className="whitespace-nowrap px-4 py-3.5 text-xs text-nk-text">
+                                    <p className="font-semibold tabular-nums">
+                                      {p.bankName} · {p.accountNumber}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-nk-text-muted">
+                                      {t("accountHolderPrefix", { name: p.accountHolder })}
+                                    </p>
+                                  </TableCell>
+                                  <TableCell className="whitespace-nowrap px-4 py-3.5 text-right text-sm font-semibold text-nk-text tabular-nums">
+                                    {formatIDR(p.amount)}
+                                  </TableCell>
+                                  <TableCell className="whitespace-nowrap px-4 py-3.5">
+                                    {renderStatusBadge(p.status)}
+                                  </TableCell>
+                                  <TableCell className="px-5 py-3.5 text-xs text-nk-text-muted">
+                                    {p.referenceNumber && (
+                                      <p className="font-mono text-[11px] text-nk-text">
+                                        {t("refPrefix", { ref: p.referenceNumber })}
+                                      </p>
+                                    )}
+                                    {p.adminNote && (
+                                      <p className="mt-0.5 text-[11px] text-nk-text-muted">
+                                        {p.adminNote}
+                                      </p>
+                                    )}
+                                    {!p.referenceNumber && !p.adminNote && (
+                                      <span className="text-[11px] text-nk-text-muted">
+                                        {t("awaitingAdmin")}
+                                      </span>
+                                    )}
+                                  </TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        </div>
 
-        {/* MODAL PENARIKAN DANA */}
+                        {/* Mobile Card List */}
+                        <div className="divide-y divide-[#F1EFE9] md:hidden">
+                          {data.payouts.map((p) => (
+                            <article key={p.id} className="space-y-2 px-4 py-4">
+                              <div className="flex items-start justify-between gap-3">
+                                <div>
+                                  <p className="text-xs font-semibold text-nk-text tabular-nums">
+                                    {p.bankName} · {p.accountNumber}
+                                  </p>
+                                  <p className="mt-0.5 text-[11px] text-nk-text-muted">
+                                    {t("accountHolderPrefix", { name: p.accountHolder })}
+                                  </p>
+                                </div>
+                                <span className="text-sm font-semibold text-nk-text tabular-nums">
+                                  {formatIDR(p.amount)}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-nk-text-muted">
+                                <span className="tabular-nums">{formatDateTime(p.createdAt)}</span>
+                                {renderStatusBadge(p.status)}
+                              </div>
+                              {(p.referenceNumber || p.adminNote) ? (
+                                <div className="rounded-lg border border-[#F1EFE9] bg-[#FAF8F4] px-3 py-2 text-[11px] text-nk-text-muted">
+                                  {p.referenceNumber && (
+                                    <p className="font-mono text-nk-text">
+                                      {t("refPrefix", { ref: p.referenceNumber })}
+                                    </p>
+                                  )}
+                                  {p.adminNote && <p className="mt-0.5">{p.adminNote}</p>}
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-nk-text-muted">
+                                  {t("awaitingAdmin")}
+                                </p>
+                              )}
+                            </article>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+              </Tabs>
+            </section>
+          </>
+        )}
+
+        {/* PAYOUT MODAL */}
         <Dialog open={payoutModalOpen} onOpenChange={setPayoutModalOpen}>
-          <DialogContent className="sm:max-w-md p-6 bg-white border border-neutral-200">
+          <DialogContent className="border border-nk-border bg-nk-surface p-6 sm:max-w-md">
             <DialogHeader>
-              <DialogTitle className="text-lg font-bold text-neutral-900 flex items-center gap-2">
-                <Coins className="w-5 h-5 text-neutral-900" />
-                Tarik Saldo ke Rekening Bank
+              <DialogTitle className="flex items-center gap-2 text-lg font-semibold tracking-tight text-nk-text">
+                <Coins className="size-4 text-nk-accent" aria-hidden="true" />
+                {t("modalTitle")}
               </DialogTitle>
+              <DialogDescription className="text-xs text-nk-text-muted">
+                {t("modalMinNote")}
+              </DialogDescription>
             </DialogHeader>
 
-            <form onSubmit={handlePayoutSubmit} className="space-y-4 mt-2">
-              <div className="p-3 bg-neutral-50 border border-neutral-200 text-xs text-neutral-600">
-                <div className="flex justify-between font-medium">
-                  <span>Saldo Aktif Tersedia:</span>
-                  <span className="font-bold text-neutral-900">{formatIDR(data?.balance || 0)}</span>
-                </div>
-                <div className="mt-1 text-[11px] text-neutral-500">
-                  Minimal penarikan dana: <strong>Rp 50.000</strong>. Bebas biaya penarikan.
-                </div>
+            <form onSubmit={handlePayoutSubmit} className="mt-3 space-y-4">
+              <div className="flex items-center justify-between rounded-lg border border-[#E5E4DE] bg-[#FAF8F4] px-3.5 py-2.5 text-xs">
+                <span className="text-nk-text-muted">{t("modalAvailable")}</span>
+                <span className="font-semibold text-nk-text tabular-nums">
+                  {formatIDR(activeBalance)}
+                </span>
               </div>
 
-              {/* Nominal */}
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  Nominal Penarikan (Rp) *
-                </label>
-                <input
+              <div className="space-y-1.5">
+                <Label htmlFor="payout-amount" className="text-xs font-medium text-nk-text">
+                  {t("fieldAmount")}
+                </Label>
+                <Input
+                  id="payout-amount"
                   type="number"
-                  min={50000}
-                  max={data?.balance || 0}
+                  min={MIN_WITHDRAWAL_AMOUNT}
+                  max={activeBalance}
                   step={10000}
                   required
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  placeholder="Contoh: 1500000"
-                  className="w-full px-3 py-2 text-sm border border-neutral-300 focus:outline-none focus:border-neutral-900"
+                  placeholder={t("placeholderAmount")}
+                  className="h-9 border-nk-border bg-nk-surface text-sm tabular-nums focus-visible:ring-nk-accent"
                 />
-                <div className="flex gap-2 mt-1.5">
+                <div className="flex flex-wrap gap-1.5 pt-1">
                   <button
                     type="button"
-                    onClick={() => setAmount(String(Math.min(500000, data?.balance || 0)))}
-                    className="text-[11px] px-2 py-0.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 font-medium"
+                    onClick={() => setAmount(String(Math.min(500_000, activeBalance)))}
+                    className="rounded-full border border-nk-border bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-medium text-nk-text transition-colors hover:border-nk-accent/50 hover:bg-nk-warm"
                   >
-                    Rp 500rb
+                    {t("preset500k")}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAmount(String(Math.min(1000000, data?.balance || 0)))}
-                    className="text-[11px] px-2 py-0.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 font-medium"
+                    onClick={() => setAmount(String(Math.min(1_000_000, activeBalance)))}
+                    className="rounded-full border border-nk-border bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-medium text-nk-text transition-colors hover:border-nk-accent/50 hover:bg-nk-warm"
                   >
-                    Rp 1 Jt
+                    {t("preset1m")}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAmount(String(data?.balance || 0))}
-                    className="text-[11px] px-2 py-0.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 font-medium"
+                    onClick={() => setAmount(String(activeBalance))}
+                    className="rounded-full border border-[#F3DFD7] bg-[#FDF8F6] px-2.5 py-1 text-[11px] font-medium text-[#9A4928] tabular-nums transition-colors hover:border-nk-accent"
                   >
-                    Tarik Semua ({formatIDR(data?.balance || 0)})
+                    {t("presetAll", { amount: formatIDR(activeBalance) })}
                   </button>
                 </div>
               </div>
 
-              {/* Bank Name */}
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  Bank Tujuan *
-                </label>
-                <select
+              <div className="space-y-1.5">
+                <Label htmlFor="payout-bank" className="text-xs font-medium text-nk-text">
+                  {t("fieldBank")}
+                </Label>
+                <Select
                   value={bankName}
-                  onChange={(e) => setBankName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-neutral-300 focus:outline-none focus:border-neutral-900 bg-white"
+                  onValueChange={(v) => setBankName(v ?? "BCA")}
+                  items={BANK_OPTIONS.map((b) => ({ label: b.label, value: b.value }))}
                 >
-                  <option value="BCA">Bank Central Asia (BCA)</option>
-                  <option value="Mandiri">Bank Mandiri</option>
-                  <option value="BRI">Bank Rakyat Indonesia (BRI)</option>
-                  <option value="BNI">Bank Negara Indonesia (BNI)</option>
-                  <option value="BSI">Bank Syariah Indonesia (BSI)</option>
-                  <option value="Jago">Bank Jago</option>
-                  <option value="SeaBank">SeaBank</option>
-                  <option value="CIMB">CIMB Niaga</option>
-                  <option value="Permata">Bank Permata</option>
-                </select>
+                  <SelectTrigger
+                    id="payout-bank"
+                    className="h-9 w-full border-nk-border bg-nk-surface"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {BANK_OPTIONS.map((b) => (
+                      <SelectItem key={b.value} value={b.value}>
+                        {b.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
-              {/* Account Number */}
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  Nomor Rekening *
-                </label>
-                <input
+              <div className="space-y-1.5">
+                <Label htmlFor="payout-account-number" className="text-xs font-medium text-nk-text">
+                  {t("fieldAccountNumber")}
+                </Label>
+                <Input
+                  id="payout-account-number"
                   type="text"
                   required
                   value={accountNumber}
                   onChange={(e) => setAccountNumber(e.target.value)}
-                  placeholder="Contoh: 1234567890"
-                  className="w-full px-3 py-2 text-sm border border-neutral-300 focus:outline-none focus:border-neutral-900"
+                  placeholder={t("placeholderAccountNumber")}
+                  className="h-9 border-nk-border bg-nk-surface text-sm tabular-nums focus-visible:ring-nk-accent"
                 />
               </div>
 
-              {/* Account Holder */}
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  Nama Pemilik Rekening *
-                </label>
-                <input
+              <div className="space-y-1.5">
+                <Label htmlFor="payout-account-holder" className="text-xs font-medium text-nk-text">
+                  {t("fieldAccountHolder")}
+                </Label>
+                <Input
+                  id="payout-account-holder"
                   type="text"
                   required
                   value={accountHolder}
                   onChange={(e) => setAccountHolder(e.target.value)}
-                  placeholder="Nama sesuai buku tabungan"
-                  className="w-full px-3 py-2 text-sm border border-neutral-300 focus:outline-none focus:border-neutral-900"
+                  placeholder={t("placeholderAccountHolder")}
+                  className="h-9 border-nk-border bg-nk-surface text-sm focus-visible:ring-nk-accent"
                 />
               </div>
 
-              <div className="pt-2 flex justify-end gap-2">
-                <button
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={() => setPayoutModalOpen(false)}
-                  className="px-4 py-2 border border-neutral-300 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
                 >
-                  Batal
-                </button>
-                <button
+                  {t("cancel")}
+                </Button>
+                <Button
                   type="submit"
+                  variant="primary"
+                  size="sm"
                   disabled={isSubmitting}
-                  className="px-5 py-2 bg-neutral-900 text-white text-xs font-semibold hover:bg-neutral-800 transition disabled:opacity-50 flex items-center gap-1.5"
                 >
-                  {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  Konfirmasi Tarik Dana
-                </button>
+                  {isSubmitting && (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  )}
+                  {t("submit")}
+                </Button>
               </div>
             </form>
           </DialogContent>
