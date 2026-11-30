@@ -35,7 +35,7 @@ export function DashboardSearchInput({
   className?: string;
 }) {
   return (
-    <div className={cn("relative min-w-0 flex-1 sm:flex-initial", className)}>
+    <div className={cn("relative min-w-0 flex-1 sm:w-72 sm:flex-initial", className)}>
       <Search
         className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted"
         aria-hidden="true"
@@ -45,7 +45,7 @@ export function DashboardSearchInput({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="h-9 w-full bg-nk-surface pl-9 pr-8 shadow-2xs sm:w-72"
+        className="h-9 w-full bg-nk-surface pl-9 pr-8 shadow-2xs"
       />
       {value && (
         <button

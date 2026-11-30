@@ -1,4 +1,4 @@
-import type { Booking } from "@/lib/data/types";
+import type { Booking, BookingStatus } from "@/lib/data/types";
 
 export type OwnerBookingFilter =
   | "all"
@@ -118,4 +118,133 @@ export function filterOwnerBookings(
       .toLowerCase()
       .includes(q);
   });
+}
+
+export interface OwnerBookingApiDto {
+  id: string;
+  code?: string | null;
+  status: string;
+  statusNote?: string | null;
+  note?: string | null;
+  startDate: string;
+  createdAt: string;
+  approvedAt?: string | null;
+  updatedAt?: string | null;
+  propertyId?: string | null;
+  property?: { slug?: string | null; name?: string | null; city?: string | null } | null;
+  roomTypeId?: string | null;
+  roomType?: { name?: string | null } | null;
+  roomUnitId?: string | null;
+  roomUnit?: { number?: string | null } | null;
+  applicant?: { fullName?: string | null; phone?: string | null; email?: string | null } | null;
+  depositSnapshot?: number | string | null;
+  monthlyPriceSnapshot?: number | null;
+  checkedInAt?: string | null;
+  checkInNotes?: string | null;
+  checkOutRequestedAt?: string | null;
+  checkOutDate?: string | null;
+  checkOutNotes?: string | null;
+  refundBankInfo?: Booking["refundBankInfo"] | null;
+  checkedOutAt?: string | null;
+  inspectionNotes?: string | null;
+  depositRefundAmount?: number | string | null;
+  terminationStatus?: string | null;
+  terminationRequestedBy?: string | null;
+  terminationReason?: string | null;
+  terminationRefundAmount?: number | string | null;
+}
+
+const BOOKING_STATUS_MAP: Record<string, BookingStatus> = {
+  PENDING: "pending",
+  APPROVED_AWAITING_PAYMENT: "approved-awaiting-payment",
+  ACTIVE: "active",
+  REJECTED: "rejected",
+  EXPIRED: "expired",
+  CANCELLED: "cancelled",
+  COMPLETED: "active",
+};
+
+/** Maps a raw `/api/bookings?as=owner` DTO into the UI `Booking` domain type. */
+export function mapOwnerBookingDto(b: OwnerBookingApiDto, isEn: boolean): Booking {
+  const timeline: { at: string; stage: "diajukan" | "disetujui" | "menunggu-bayar" | "lunas" }[] = [];
+  if (b.createdAt) timeline.push({ at: b.createdAt, stage: "diajukan" });
+  if (b.approvedAt) {
+    timeline.push({ at: b.approvedAt, stage: "disetujui" });
+    timeline.push({ at: b.approvedAt, stage: "menunggu-bayar" });
+  }
+  if (b.status === "ACTIVE" || b.status === "COMPLETED") {
+    timeline.push({ at: b.updatedAt || b.createdAt, stage: "lunas" });
+  }
+
+  return {
+    id: b.id,
+    code: b.code || b.id,
+    propertySlug: b.property?.slug || b.propertyId || "",
+    propertyName: b.property?.name || "Kost",
+    city: b.property?.city || "",
+    roomType: b.roomType?.name || (isEn ? "Standard Room" : "Kamar Reguler"),
+    roomId: b.roomUnitId || b.roomTypeId || "",
+    roomNumber: b.roomUnit?.number || "-",
+    startDate:
+      typeof b.startDate === "string"
+        ? b.startDate.slice(0, 10)
+        : new Date(b.startDate).toISOString().slice(0, 10),
+    note: b.note || undefined,
+    status: BOOKING_STATUS_MAP[b.status] || "pending",
+    statusNote: b.statusNote || undefined,
+    applicantName: b.applicant?.fullName || (isEn ? "Applicant" : "Pemohon"),
+    applicantPhone: b.applicant?.phone || "-",
+    applicantEmail: b.applicant?.email || "-",
+    createdAt: b.createdAt,
+    payDeadlineMin: 1440,
+    usesDp: Boolean(b.depositSnapshot),
+    monthlyPrice: b.monthlyPriceSnapshot || 0,
+    timeline: timeline.length > 0 ? timeline : [{ at: b.createdAt, stage: "diajukan" }],
+    payments: [],
+    checkedInAt: b.checkedInAt || null,
+    checkInNotes: b.checkInNotes || null,
+    checkOutRequestedAt: b.checkOutRequestedAt || null,
+    checkOutDate: b.checkOutDate || null,
+    checkOutNotes: b.checkOutNotes || null,
+    refundBankInfo: b.refundBankInfo || null,
+    checkedOutAt: b.checkedOutAt || null,
+    inspectionNotes: b.inspectionNotes || null,
+    depositRefundAmount: b.depositRefundAmount ? Number(b.depositRefundAmount) : null,
+    terminationStatus: (b.terminationStatus as Booking["terminationStatus"]) || "NONE",
+    terminationRequestedBy: (b.terminationRequestedBy as Booking["terminationRequestedBy"]) || null,
+    terminationReason: b.terminationReason || null,
+    terminationRefundAmount: b.terminationRefundAmount ? Number(b.terminationRefundAmount) : null,
+  };
+}
+
+/** Shared summary of an owner-owned property for filters and selectors. */
+export interface OwnerPropertyOption {
+  id: string;
+  slug: string;
+  name: string;
+}
+
+/** Fetches up to 100 properties owned by the authenticated owner, throwing on HTTP error. */
+export async function fetchOwnerProperties(signal?: AbortSignal): Promise<OwnerPropertyOption[]> {
+  const res = await fetch("/api/properties?mine=true&limit=100", { signal });
+  if (!res.ok) {
+    throw new Error("Gagal memuat daftar properti.");
+  }
+  const json = await res.json();
+  return Array.isArray(json?.data) ? (json.data as OwnerPropertyOption[]) : [];
+}
+
+/** Fetches bookings belonging to the signed-in owner and maps them uniformly. */
+export async function fetchOwnerBookings(isEn: boolean, signal?: AbortSignal): Promise<Booking[]> {
+  const res = await fetch("/api/bookings?as=owner&limit=100", { signal });
+  if (!res.ok) {
+    throw new Error(isEn ? "Unable to load incoming bookings." : "Gagal memuat data booking.");
+  }
+  const json = await res.json();
+  const raw = Array.isArray(json?.data)
+    ? json.data
+    : Array.isArray(json?.data?.items)
+      ? json.data.items
+      : [];
+  return (raw as OwnerBookingApiDto[]).map((b) => mapOwnerBookingDto(b, isEn));
 }

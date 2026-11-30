@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { Prisma, type ComplaintStatus, type Profile } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/server/http";
+import { COMPLAINT_TRANSITIONS } from "@/lib/owner-complaints";
 import type { z } from "zod";
 import type { complaintCreateSchema, reviewCreateSchema } from "@/server/validation";
 
@@ -208,6 +209,8 @@ async function resolveUserAgreement(profile: Profile, options: { agreementId?: s
   });
 }
 
+const TX_OPTIONS = { maxWait: 10_000, timeout: 20_000 } as const;
+
 export async function createReview(profile: Profile, input: ReviewInput) {
   const agreement = await resolveUserAgreement(profile, input);
   return prisma.$transaction(async (tx) => {
@@ -225,7 +228,7 @@ export async function createReview(profile: Profile, input: ReviewInput) {
     }
     await refreshPropertyRating(tx, agreement.propertyId);
     return review;
-  });
+  }, TX_OPTIONS);
 }
 
 export async function updateReview(profile: Profile, id: string, input: { rating?: number; body?: string }) {
@@ -235,7 +238,7 @@ export async function updateReview(profile: Profile, id: string, input: { rating
     const updated = await tx.review.update({ where: { id }, data: input });
     await refreshPropertyRating(tx, review.propertyId);
     return updated;
-  });
+  }, TX_OPTIONS);
 }
 
 export async function deleteReview(profile: Profile, id: string) {
@@ -244,16 +247,23 @@ export async function deleteReview(profile: Profile, id: string) {
   await prisma.$transaction(async (tx) => {
     await tx.review.update({ where: { id }, data: { deletedAt: new Date() } });
     await refreshPropertyRating(tx, review.propertyId);
-  });
+  }, TX_OPTIONS);
 }
 
 function complaintCode() {
   return `CMP-${new Date().getUTCFullYear()}-${randomBytes(3).toString("hex").toUpperCase()}`;
 }
 
+const complaintInclude = {
+  property: { select: { id: true, name: true, slug: true } },
+  agreement: { select: { id: true, roomUnit: { select: { number: true } } } },
+  tenant: { select: { id: true, fullName: true, email: true, phone: true } },
+  history: { orderBy: { createdAt: "asc" as const } },
+} satisfies Prisma.ComplaintInclude;
+
 export async function listComplaints(profile: Profile) {
   const where = profile.role === "ADMIN" ? {} : profile.role === "OWNER" ? { property: { ownerId: profile.id } } : { tenantId: profile.id };
-  return prisma.complaint.findMany({ where, orderBy: { createdAt: "desc" }, include: { property: { select: { id: true, name: true, slug: true } }, agreement: { select: { id: true, roomUnit: { select: { number: true } } } }, history: { orderBy: { createdAt: "asc" } } } });
+  return prisma.complaint.findMany({ where, orderBy: { createdAt: "desc" }, include: complaintInclude });
 }
 
 export async function createComplaint(profile: Profile, input: ComplaintInput) {
@@ -269,28 +279,26 @@ export async function createComplaint(profile: Profile, input: ComplaintInput) {
       tenantId: profile.id,
       history: { create: { status: "OPEN", updatedById: profile.id } },
     },
-    include: {
-      property: { select: { id: true, name: true, slug: true } },
-      agreement: { select: { id: true, roomUnit: { select: { number: true } } } },
-      history: { orderBy: { createdAt: "asc" } },
-    },
+    include: complaintInclude,
   });
 }
-
-const complaintTransitions: Record<ComplaintStatus, readonly ComplaintStatus[]> = {
-  OPEN: ["ACKNOWLEDGED", "CLOSED"],
-  ACKNOWLEDGED: ["IN_PROGRESS", "CLOSED"],
-  IN_PROGRESS: ["RESOLVED", "CLOSED"],
-  RESOLVED: ["CLOSED", "IN_PROGRESS"],
-  CLOSED: [],
-};
 
 export async function updateComplaint(profile: Profile, id: string, status: ComplaintStatus, note?: string) {
   return prisma.$transaction(async (tx) => {
     const complaint = await tx.complaint.findUnique({ where: { id }, include: { property: { select: { ownerId: true } } } });
     if (!complaint) throw new ApiError(404, "COMPLAINT_NOT_FOUND", "Complaint not found");
     if (profile.role !== "ADMIN" && complaint.property.ownerId !== profile.id) throw new ApiError(403, "FORBIDDEN", "This complaint does not belong to your property");
-    if (!complaintTransitions[complaint.status].includes(status)) throw new ApiError(409, "INVALID_COMPLAINT_TRANSITION", "This complaint status change is not allowed");
-    return tx.complaint.update({ where: { id }, data: { status, ownerNote: note, ...(status === "RESOLVED" ? { resolvedAt: new Date() } : {}), ...(status === "CLOSED" ? { closedAt: new Date() } : {}), history: { create: { status, note, updatedById: profile.id } } } });
-  });
+    if (!COMPLAINT_TRANSITIONS[complaint.status].includes(status)) throw new ApiError(409, "INVALID_COMPLAINT_TRANSITION", "This complaint status change is not allowed");
+    return tx.complaint.update({
+      where: { id },
+      data: {
+        status,
+        ownerNote: note,
+        ...(status === "RESOLVED" ? { resolvedAt: new Date() } : {}),
+        ...(status === "CLOSED" ? { closedAt: new Date() } : {}),
+        history: { create: { status, note, updatedById: profile.id } },
+      },
+      include: complaintInclude,
+    });
+  }, TX_OPTIONS);
 }

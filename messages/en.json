@@ -464,12 +464,22 @@
       "properties": "Properties",
       "bookings": "Bookings",
       "tenants": "Tenants",
+      "complaints": "Complaints & Maintenance",
       "invoices": "Invoices",
       "wallet": "Wallet & Balance",
+      "refunds": "Refunds & Early Stop",
       "messages": "Messages",
+      "announcements": "Announcements",
+      "reviews": "Reviews & Ratings",
       "notifications": "Notifications",
       "subscription": "Subscription",
-      "settings": "Profile Settings"
+      "settings": "Profile Settings",
+      "groups": {
+        "operations": "Operations",
+        "finance": "Finance",
+        "communication": "Communication & Reviews",
+        "account": "Account & Plan"
+      }
     },
     "welcome": "Welcome back, {name}",
     "bookingPending": "Pending Bookings",

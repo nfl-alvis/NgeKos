@@ -961,11 +961,19 @@ export default function OwnerDashboardPage() {
         <div className="flex flex-col gap-6">
           {/* Tenant Reviews */}
           <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
-            <div className="border-b border-nk-border p-5">
-              <h2 className="text-base font-semibold text-nk-text">{t("reviewsTitle")}</h2>
-              <p className="text-xs text-nk-text-muted">
-                {t("reviewsCount", { count: reviewTotal, properties: rated.length })}
-              </p>
+            <div className="flex items-start justify-between gap-2 border-b border-nk-border p-5">
+              <div>
+                <h2 className="text-base font-semibold text-nk-text">{t("reviewsTitle")}</h2>
+                <p className="text-xs text-nk-text-muted">
+                  {t("reviewsCount", { count: reviewTotal, properties: rated.length })}
+                </p>
+              </div>
+              <Link
+                href="/owner/reviews"
+                className="shrink-0 text-xs font-medium text-nk-accent hover:underline"
+              >
+                {t("seeAll")}
+              </Link>
             </div>
 
             <div className="p-5">

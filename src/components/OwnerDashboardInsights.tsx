@@ -155,7 +155,7 @@ export default function OwnerDashboardInsights({
     {
       label: "maintenance",
       count: maintenanceCount,
-      href: "/owner/properties",
+      href: "/owner/complaints",
       icon: Wrench,
       toneClass: maintenanceCount > 0 ? "text-[#9C3B32]" : "text-nk-text-muted",
     },

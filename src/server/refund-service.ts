@@ -22,6 +22,7 @@ const refundInclude = {
           id: true,
           name: true,
           slug: true,
+          ownerId: true,
         },
       },
       payments: {
@@ -387,9 +388,17 @@ export async function createRefundRequest(
   });
 }
 
+function refundScopeForProfile(profile: Profile): Prisma.RefundRequestWhereInput {
+  if (profile.role === "ADMIN") return {};
+  if (profile.role === "OWNER") {
+    return { booking: { property: { ownerId: profile.id } } };
+  }
+  return { applicantId: profile.id };
+}
+
 /**
  * Daftar pengajuan refund dengan filter, pencarian, dan pagination.
- * Admin dapat melihat semua refund; pengguna biasa hanya refund miliknya sendiri.
+ * Admin melihat semua refund, Owner melihat refund propertinya, dan penyewa melihat miliknya sendiri.
  */
 export async function listRefundRequests(
   profile: Profile,
@@ -410,9 +419,10 @@ export async function listRefundRequests(
 }> {
   const page = query.page ?? 1;
   const limit = query.limit ?? 20;
+  const statsScope = refundScopeForProfile(profile);
 
   const where: Prisma.RefundRequestWhereInput = {
-    ...(profile.role === "ADMIN" ? {} : { applicantId: profile.id }),
+    ...statsScope,
     ...(query.status ? { status: query.status } : {}),
     ...(query.bookingId ? { bookingId: query.bookingId } : {}),
   };
@@ -447,10 +457,6 @@ export async function listRefundRequests(
       },
     ];
   }
-
-  // Hitung statistik untuk panel admin
-  const statsScope: Prisma.RefundRequestWhereInput =
-    profile.role === "ADMIN" ? {} : { applicantId: profile.id };
 
   const [items, total, pendingAgg, approvedCount, rejectedCount, processedCount] =
     await prisma.$transaction([
@@ -508,7 +514,9 @@ export async function getRefundRequest(profile: Profile, id: string): Promise<Re
     throw new ApiError(404, "REFUND_NOT_FOUND", "Pengajuan refund tidak ditemukan");
   }
 
-  if (profile.role !== "ADMIN" && refund.applicantId !== profile.id) {
+  const isOwnerOfProperty =
+    profile.role === "OWNER" && refund.booking?.property?.ownerId === profile.id;
+  if (profile.role !== "ADMIN" && refund.applicantId !== profile.id && !isOwnerOfProperty) {
     throw new ApiError(403, "FORBIDDEN", "Anda tidak memiliki akses ke pengajuan refund ini");
   }
 

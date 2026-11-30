@@ -464,12 +464,22 @@
       "properties": "Properti",
       "bookings": "Booking Masuk",
       "tenants": "Tenant",
+      "complaints": "Keluhan & Maintenance",
       "invoices": "Tagihan",
       "wallet": "Dompet & Saldo",
+      "refunds": "Refund & Berhenti Sewa",
       "messages": "Pesan",
+      "announcements": "Pengumuman Kos",
+      "reviews": "Ulasan & Rating",
       "notifications": "Notifikasi",
       "subscription": "Langganan",
-      "settings": "Pengaturan Profil"
+      "settings": "Pengaturan Profil",
+      "groups": {
+        "operations": "Operasional",
+        "finance": "Keuangan",
+        "communication": "Komunikasi & Ulasan",
+        "account": "Akun & Paket"
+      }
     },
     "welcome": "Selamat datang kembali, {name}",
     "bookingPending": "Booking Perlu Disetujui",

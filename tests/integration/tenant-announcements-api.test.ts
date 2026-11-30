@@ -18,7 +18,9 @@ const h = vi.hoisted(() => {
   const mockAnnouncement = {
     findMany: vi.fn(),
     findFirst: vi.fn(),
+    findUnique: vi.fn(),
     create: vi.fn(),
+    delete: vi.fn(),
   };
 
   const mockAnnouncementRead = {
@@ -53,7 +55,12 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 // Import services under test
-import { listAnnouncements, createAnnouncement, markAnnouncementRead } from "@/server/owner-service";
+import {
+  listAnnouncements,
+  createAnnouncement,
+  deleteAnnouncement,
+  markAnnouncementRead,
+} from "@/server/owner-service";
 import { requireUser } from "@/server/auth";
 
 const TENANT_A: Profile = {
@@ -185,5 +192,26 @@ describe("Tenant Announcements API Invariants", () => {
     await expect(listAnnouncements(TENANT_A)).rejects.toThrow(
       "Postgres query connection reset"
     );
+  });
+
+  // 7. Owner announcement deletion enforces property ownership
+  it("7. Allows property owner to delete their own announcement and forbids foreign owners", async () => {
+    h.mockAnnouncement.findUnique.mockResolvedValueOnce({
+      id: "ann-own-1",
+      property: { ownerId: OWNER_PROFILE.id },
+    });
+    h.mockAnnouncement.delete.mockResolvedValueOnce({ id: "ann-own-1" });
+
+    await deleteAnnouncement(OWNER_PROFILE, "ann-own-1");
+    expect(h.mockAnnouncement.delete).toHaveBeenCalledWith({ where: { id: "ann-own-1" } });
+
+    h.mockAnnouncement.findUnique.mockResolvedValueOnce({
+      id: "ann-foreign-2",
+      property: { ownerId: "other-owner-uuid" },
+    });
+    await expect(deleteAnnouncement(OWNER_PROFILE, "ann-foreign-2")).rejects.toMatchObject({
+      status: 403,
+      code: "FORBIDDEN",
+    });
   });
 });

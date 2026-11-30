@@ -93,15 +93,50 @@ export async function listAnnouncements(profile: Profile) {
     profile.role === "ADMIN"
       ? {}
       : profile.role === "OWNER"
-        ? { property: { ownerId: profile.id } }
+        ? { property: { ownerId: profile.id, deletedAt: null } }
         : { property: { agreements: { some: { tenantId: profile.id, status: "ACTIVE" } } }, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] };
-  return prisma.announcement.findMany({ where, orderBy: { publishedAt: "desc" }, include: { property: { select: { id: true, name: true, slug: true } }, reads: { where: { profileId: profile.id }, select: { readAt: true } } } });
+  return prisma.announcement.findMany({
+    where,
+    orderBy: { publishedAt: "desc" },
+    include: {
+      property: { select: { id: true, name: true, slug: true } },
+      reads: { where: { profileId: profile.id }, select: { readAt: true } },
+      _count: { select: { reads: true } },
+    },
+  });
 }
 
 export async function createAnnouncement(profile: Profile, input: AnnouncementInput) {
-  const property = await prisma.property.findFirst({ where: { id: input.propertyId, deletedAt: null, ...(profile.role === "ADMIN" ? {} : { ownerId: profile.id }) }, select: { id: true } });
+  const property = await prisma.property.findFirst({
+    where: { id: input.propertyId, deletedAt: null, ...(profile.role === "ADMIN" ? {} : { ownerId: profile.id }) },
+    select: { id: true },
+  });
   if (!property) throw new ApiError(404, "PROPERTY_NOT_FOUND", "Property not found");
-  return prisma.announcement.create({ data: { propertyId: input.propertyId, authorId: profile.id, title: input.title, body: input.body, expiresAt: input.expiresAt ? new Date(input.expiresAt) : null } });
+  return prisma.announcement.create({
+    data: {
+      propertyId: input.propertyId,
+      authorId: profile.id,
+      title: input.title,
+      body: input.body,
+      expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+    },
+    include: {
+      property: { select: { id: true, name: true, slug: true } },
+      _count: { select: { reads: true } },
+    },
+  });
+}
+
+export async function deleteAnnouncement(profile: Profile, id: string) {
+  const existing = await prisma.announcement.findUnique({
+    where: { id },
+    select: { id: true, property: { select: { ownerId: true } } },
+  });
+  if (!existing) throw new ApiError(404, "ANNOUNCEMENT_NOT_FOUND", "Announcement not found");
+  if (profile.role !== "ADMIN" && existing.property.ownerId !== profile.id) {
+    throw new ApiError(403, "FORBIDDEN", "This announcement does not belong to your property");
+  }
+  await prisma.announcement.delete({ where: { id } });
 }
 
 export async function markAnnouncementRead(profile: Profile, id: string) {

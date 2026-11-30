@@ -136,18 +136,34 @@ async function requestNotifications(
 
 type Item = { href: string; label: string; icon: React.ComponentType };
 
-const OWNER_ITEMS: Item[] = [
-  { href: "/owner", label: "dashboard", icon: LayoutDashboard },
-  { href: "/owner/properties", label: "properties", icon: Building2 },
-  { href: "/owner/bookings", label: "bookings", icon: CalendarCheck },
-  { href: "/owner/tenants", label: "tenants", icon: Users },
-  { href: "/owner/invoices", label: "invoices", icon: Receipt },
-  { href: "/owner/wallet", label: "wallet", icon: Wallet },
-  { href: "/owner/messages", label: "messages", icon: MessageSquare },
-  { href: "/owner/notifications", label: "notifications", icon: Bell },
-  { href: "/owner/subscription", label: "subscription", icon: CreditCard },
-  { href: "/owner/settings", label: "settings", icon: Settings },
+const OWNER_GROUPS: { groupKey?: string; items: Item[] }[] = [
+  { items: [
+    { href: "/owner", label: "dashboard", icon: LayoutDashboard },
+  ]},
+  { groupKey: "operations", items: [
+    { href: "/owner/properties", label: "properties", icon: Building2 },
+    { href: "/owner/bookings", label: "bookings", icon: CalendarCheck },
+    { href: "/owner/tenants", label: "tenants", icon: Users },
+    { href: "/owner/complaints", label: "complaints", icon: ClipboardList },
+  ]},
+  { groupKey: "finance", items: [
+    { href: "/owner/invoices", label: "invoices", icon: Receipt },
+    { href: "/owner/wallet", label: "wallet", icon: Wallet },
+    { href: "/owner/refunds", label: "refunds", icon: Undo2 },
+  ]},
+  { groupKey: "communication", items: [
+    { href: "/owner/messages", label: "messages", icon: MessageSquare },
+    { href: "/owner/announcements", label: "announcements", icon: Megaphone },
+    { href: "/owner/reviews", label: "reviews", icon: Star },
+    { href: "/owner/notifications", label: "notifications", icon: Bell },
+  ]},
+  { groupKey: "account", items: [
+    { href: "/owner/subscription", label: "subscription", icon: CreditCard },
+    { href: "/owner/settings", label: "settings", icon: Settings },
+  ]},
 ];
+
+const OWNER_ITEMS: Item[] = OWNER_GROUPS.flatMap((g) => g.items);
 
 const ADMIN_GROUPS: { groupKey?: string; items: Item[] }[] = [
   { items: [
@@ -260,6 +276,15 @@ export default function DashboardShell({
   // halaman dashboard bisa diakses langsung via URL tanpa login.
   // (useEffect redirect role + skeleton gate dihapus; lihat git history 3cfa87d)
 
+  const roleGroups =
+    role === "owner"
+      ? OWNER_GROUPS
+      : role === "admin"
+        ? ADMIN_GROUPS
+        : role === "user"
+          ? USER_GROUPS
+          : TENANT_GROUPS;
+
   const items =
     role === "owner"
       ? OWNER_ITEMS
@@ -364,63 +389,36 @@ export default function DashboardShell({
         </SidebarHeader>
 
         <SidebarContent>
-          {role !== "owner" ? (
-            (role === "admin" ? ADMIN_GROUPS : role === "user" ? USER_GROUPS : TENANT_GROUPS).map(
-              (g, gi) => (
-                <SidebarGroup key={g.groupKey ?? `g-${gi}`}>
-                  {g.groupKey && (
-                    <SidebarGroupLabel>
-                      {role === "admin"
-                        ? navT(`adminGroups.${g.groupKey}`)
-                        : t(`groups.${g.groupKey}`)}
-                    </SidebarGroupLabel>
-                  )}
-                  <SidebarGroupContent>
-                    <SidebarMenu>
-                      {g.items.map((item) => (
-                        <SidebarMenuItem key={item.href}>
-                          <SidebarMenuButton
-                            asChild
-                            isActive={isActive(item.href)}
-                            tooltip={t(item.label)}
-                            className="data-[active=true]:bg-sidebar-primary data-[active=true]:text-sidebar-primary-foreground"
-                          >
-                            <Link href={item.href}>
-                              <item.icon />
-                              <span>{t(item.label)}</span>
-                            </Link>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      ))}
-                    </SidebarMenu>
-                  </SidebarGroupContent>
-                </SidebarGroup>
-              )
-            )
-          ) : (
-          <SidebarGroup>
-            <SidebarGroupLabel>{roleLabel}</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {items.map((item) => (
-                  <SidebarMenuItem key={item.href}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={isActive(item.href)}
-                      tooltip={t(item.label)}
-                      className="data-[active=true]:bg-sidebar-primary data-[active=true]:text-sidebar-primary-foreground"
-                    >
-                      <Link href={item.href}>
-                        <item.icon />
-                        <span>{t(item.label)}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-          )}
+          {roleGroups.map((g, gi) => (
+            <SidebarGroup key={g.groupKey ?? `g-${gi}`}>
+              {g.groupKey && (
+                <SidebarGroupLabel>
+                  {role === "admin"
+                    ? navT(`adminGroups.${g.groupKey}`)
+                    : t(`groups.${g.groupKey}`)}
+                </SidebarGroupLabel>
+              )}
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {g.items.map((item) => (
+                    <SidebarMenuItem key={item.href}>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={isActive(item.href)}
+                        tooltip={t(item.label)}
+                        className="data-[active=true]:bg-sidebar-primary data-[active=true]:text-sidebar-primary-foreground"
+                      >
+                        <Link href={item.href}>
+                          <item.icon />
+                          <span>{t(item.label)}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          ))}
         </SidebarContent>
         <SidebarRail />
       </Sidebar>

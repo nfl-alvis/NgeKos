@@ -1041,5 +1041,67 @@ describe("Backend Refund Management Test Suite", () => {
       const body = await res.json();
       expect(body.error.code).toBe("CONCURRENCY_CONFLICT");
     });
+
+    it("5.7. Owner property scoping: OWNER lists refunds for their own properties and gets 403 on other owners' refunds", async () => {
+      const ownerProfile1: Profile = {
+        ...adminProfile,
+        id: "f1111111-1111-4111-8111-111111111111",
+        email: "owner1@ngekost.id",
+        fullName: "Owner Satu",
+        role: "OWNER",
+        adminRole: null,
+      };
+      const otherOwnerProfile: Profile = {
+        ...ownerProfile1,
+        id: "f2222222-2222-4222-8222-222222222222",
+        email: "owner2@ngekost.id",
+      };
+
+      vi.mocked(prisma.$transaction).mockImplementation(async (arg: unknown) => {
+        if (typeof arg === "function") {
+          return (arg as (tx: unknown) => unknown)(h.prismaModels);
+        }
+        if (Array.isArray(arg)) {
+          return Promise.all(arg);
+        }
+        return arg;
+      });
+
+      h.authState.currentProfile = ownerProfile1;
+      const ownedRefund = {
+        ...sampleRefundRecord,
+        booking: {
+          ...sampleRefundRecord.booking,
+          property: { ...sampleRefundRecord.booking.property, ownerId: ownerProfile1.id },
+        },
+      };
+      h.mockRefundRequest.findMany.mockResolvedValueOnce([ownedRefund]);
+      h.mockRefundRequest.count
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(0);
+      h.mockRefundRequest.aggregate.mockResolvedValueOnce({ _count: 1, _sum: { amount: 2500000 } });
+
+      const { GET: LIST_GET } = await import("@/app/api/refunds/route");
+      const listRes = await LIST_GET(new Request("http://localhost:3000/api/refunds"));
+      expect(listRes.status).toBe(200);
+      expect(h.mockRefundRequest.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            booking: { property: { ownerId: ownerProfile1.id } },
+          }),
+        })
+      );
+
+      // Foreign owner gets 403 on detail
+      h.authState.currentProfile = otherOwnerProfile;
+      h.mockRefundRequest.findUnique.mockResolvedValueOnce(ownedRefund);
+      const { GET: DETAIL_GET } = await import("@/app/api/refunds/[id]/route");
+      const detailRes = await DETAIL_GET(new Request(`http://localhost:3000/api/refunds/${sampleRefundId}`), {
+        params: Promise.resolve({ id: sampleRefundId }),
+      });
+      expect(detailRes.status).toBe(403);
+    });
   });
 });
