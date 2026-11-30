@@ -6,20 +6,17 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import {
   AlertCircle,
-  BedDouble,
+  Award,
   Building2,
   CalendarClock,
   CheckCircle2,
   Clock,
-  CreditCard,
-  DoorOpen,
   Download,
   Ellipsis,
   Plus,
-  TrendingUp,
-  Wrench,
+  RefreshCw,
 } from "lucide-react";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, XAxis } from "recharts";
 import {
   ChartContainer,
   ChartTooltip,
@@ -35,15 +32,17 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Progress } from "@/components/ui/progress";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Link } from "@/i18n/navigation";
 import DashboardShell from "@/components/DashboardShell";
-import OwnerDashboardInsights from "@/components/OwnerDashboardInsights";
+import OwnerDashboardInsights, { type InsightInvoiceInput } from "@/components/OwnerDashboardInsights";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getKosImage } from "@/lib/kosImages";
 import {
   computeOwnerChartData,
-  computeOwnerKpiSparks,
   computeOwnerStarDistribution,
+  type OwnerPropertyRoomLike,
   type OwnerRevenueRange,
 } from "@/lib/owner-dashboard-metrics";
 import { cn, formatIDR } from "@/lib/utils";
@@ -57,12 +56,47 @@ import {
 
 type RevenueRange = OwnerRevenueRange;
 
+interface OwnerPropertyDto extends OwnerPropertyRoomLike {
+  id: string;
+  slug: string;
+  name: string;
+  city: string;
+  status?: string;
+  verified?: boolean;
+  rating: number;
+  reviewCount: number;
+  imageSeed?: string;
+}
+
+interface OwnerBookingDto {
+  id: string;
+  code?: string | null;
+  status: string;
+  createdAt: string;
+  propertyId?: string;
+  propertyName?: string;
+  roomType?: { name?: string | null } | string | null;
+  roomNumber?: string;
+  roomUnit?: { number?: string | null } | null;
+  property?: { slug?: string | null; name?: string | null } | null;
+  applicant?: { fullName?: string | null } | null;
+  applicantName?: string | null;
+  monthlyPriceSnapshot?: number | string | null;
+  monthlyPrice?: number | string | null;
+}
+
+interface OwnerReviewDto {
+  id: string;
+  rating?: number | null;
+  body?: string | null;
+  createdAt?: string | null;
+  author?: { fullName?: string | null } | null;
+}
+
 const ACTIVITY_COLORS = {
-  approved: "bg-emerald-100 text-emerald-700",
-  payment: "bg-blue-100 text-blue-700",
-  booking: "bg-amber-100 text-amber-700",
-  maintenance: "bg-purple-100 text-purple-700",
-  expired: "bg-gray-100 text-gray-700",
+  approved: "bg-[#E9F4EC] text-[#2F6B3C] border border-[#BFDCC5]",
+  booking: "bg-[#FBF3DC] text-[#8A6A1F] border border-[#EAD9A8]",
+  expired: "bg-nk-section text-nk-text-muted border border-nk-border",
 };
 
 function StarIcon({ className }: { className?: string }) {
@@ -84,58 +118,145 @@ function StarIcon({ className }: { className?: string }) {
   );
 }
 
-function Spark({ data, color }: { data: number[]; color: string }) {
+function OverviewSkeleton() {
   return (
-    <ChartContainer config={{ v: { label: "Spark", color } }} className="mt-2 h-10 w-full">
-      <AreaChart data={data.map((v, i) => ({ i, v }))} margin={{ top: 2, left: 0, right: 0, bottom: 0 }}>
-        <Area
-          type="monotone"
-          dataKey="v"
-          stroke={color}
-          strokeWidth={1.5}
-          fill={color}
-          fillOpacity={0.12}
-          isAnimationActive={false}
-        />
-      </AreaChart>
-    </ChartContainer>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  note,
-  icon: Icon,
-  tint,
-  spark,
-  sparkColor,
-}: {
-  label: string;
-  value: string;
-  note?: string;
-  icon: React.ComponentType<{ className?: string }>;
-  tint: { card: string; icon: string };
-  spark: number[];
-  sparkColor: string;
-}) {
-  return (
-    <div className={`flex flex-col gap-1 overflow-hidden rounded-xl ring-1 ring-foreground/10 ${tint.card}`}>
-      <p className="px-4 pb-1 pt-3 text-sm font-semibold text-nk-text">{label}</p>
-      <div className="flex-1 rounded-lg bg-nk-surface p-4 ring-1 ring-foreground/10">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="truncate text-2xl font-semibold tracking-tight text-nk-text tabular-nums">{value}</p>
-            {note && <p className="mt-0.5 truncate text-xs text-nk-text-muted">{note}</p>}
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 xl:col-span-5">
+          <Skeleton className="h-3.5 w-28" />
+          <Skeleton className="mt-3 h-9 w-48" />
+          <Skeleton className="mt-6 h-3.5 w-56" />
+        </div>
+        <div className="grid grid-cols-1 divide-y divide-[#F1EFE9] rounded-xl border border-[#E5E4DE] bg-nk-surface sm:grid-cols-3 sm:divide-x sm:divide-y-0 xl:col-span-7">
+          {[1, 2, 3].map((idx) => (
+            <div key={idx} className="p-5 space-y-2.5">
+              <Skeleton className="h-3.5 w-24" />
+              <Skeleton className="h-7 w-20" />
+              <Skeleton className="h-3 w-28" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 space-y-4">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-44 w-full rounded-lg" />
           </div>
-          <div className={`flex size-9 shrink-0 items-center justify-center rounded-full ${tint.icon}`}>
-            <Icon className="size-4" aria-hidden="true" />
+          <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 space-y-3">
+            <Skeleton className="h-5 w-44" />
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
           </div>
         </div>
-        <Spark data={spark} color={sparkColor} />
+        <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 space-y-4">
+          <Skeleton className="h-5 w-32" />
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-24 w-full" />
+        </div>
       </div>
     </div>
   );
+}
+
+interface OverviewPayload {
+  walletSummary: { balance: number; heldBalance: number };
+  props: OwnerPropertyDto[];
+  hasProperties: boolean;
+  books: OwnerBookingDto[];
+  invs: InsightInvoiceInput[];
+  revs: OwnerReviewDto[];
+  dynMetrics: {
+    revenue: number;
+    filled: number;
+    totalRooms: number;
+    arrears: number;
+    arrearsSum: number;
+    pendingCount: number;
+  } | null;
+}
+
+async function requestOwnerOverview(hasUser: boolean, signal?: AbortSignal): Promise<OverviewPayload> {
+  const [propRes, bookRes, invRes, revRes, walletRes] = await Promise.all([
+    fetch("/api/properties?mine=true", { signal }),
+    fetch("/api/bookings", { signal }),
+    fetch("/api/invoices", { signal }),
+    fetch("/api/reviews", { signal }),
+    fetch("/api/wallet", { signal }),
+  ]);
+
+  let walletSummary = { balance: 0, heldBalance: 0 };
+  if (walletRes.ok) {
+    const wJson = await walletRes.json().catch(() => null);
+    if (wJson?.data) {
+      walletSummary = {
+        balance: Number(wJson.data.balance || 0),
+        heldBalance: Number(wJson.data.heldBalance || 0),
+      };
+    }
+  }
+
+  if (!propRes.ok) {
+    throw new Error("Failed to fetch properties");
+  }
+
+  const propJson = await propRes.json();
+  const props = (Array.isArray(propJson.data) ? propJson.data : []) as OwnerPropertyDto[];
+
+  if (hasUser && props.length === 0) {
+    return {
+      walletSummary,
+      props,
+      hasProperties: false,
+      books: [],
+      invs: [],
+      revs: [],
+      dynMetrics: null,
+    };
+  }
+
+  const books = (bookRes.ok ? (await bookRes.json())?.data || [] : []) as OwnerBookingDto[];
+  const invs = (invRes.ok ? (await invRes.json())?.data || [] : []) as InsightInvoiceInput[];
+  const revs = (revRes.ok ? (await revRes.json())?.data || [] : []) as OwnerReviewDto[];
+
+  let totalRoomsCalc = 0;
+  for (const p of props) {
+    if (Array.isArray(p.roomTypes)) {
+      for (const rt of p.roomTypes) {
+        totalRoomsCalc += rt.total || 0;
+      }
+    }
+  }
+
+  const pendingCalc = books.filter((b) => b.status === "PENDING").length;
+  const filledCalc = books.filter((b) => b.status === "ACTIVE").length;
+  const paidInvs = invs.filter((i) => i.status === "PAID");
+  const revenueCalc = paidInvs.reduce(
+    (acc, i) => acc + Number(i.amount || i.amountSnapshot || 0),
+    0
+  );
+  const unpaidInvs = invs.filter((i) => i.status !== "PAID");
+  const arrearsSumCalc = unpaidInvs.reduce(
+    (acc, i) => acc + Number(i.amount || i.amountSnapshot || 0),
+    0
+  );
+
+  return {
+    walletSummary,
+    props,
+    hasProperties: true,
+    books,
+    invs,
+    revs,
+    dynMetrics: {
+      revenue: revenueCalc,
+      filled: filledCalc,
+      totalRooms: totalRoomsCalc,
+      arrears: unpaidInvs.length,
+      arrearsSum: arrearsSumCalc,
+      pendingCount: pendingCalc,
+    },
+  };
 }
 
 export default function OwnerDashboardPage() {
@@ -146,10 +267,12 @@ export default function OwnerDashboardPage() {
   const { user, ready } = useSession();
 
   const [hasProperties, setHasProperties] = useState<boolean | null>(null);
-  const [dbProps, setDbProps] = useState<any[]>([]);
-  const [dbBookings, setDbBookings] = useState<any[] | null>(null);
-  const [dbInvoices, setDbInvoices] = useState<any[]>([]);
-  const [dbReviews, setDbReviews] = useState<any[]>([]);
+  const [loadError, setLoadError] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [dbProps, setDbProps] = useState<OwnerPropertyDto[]>([]);
+  const [dbBookings, setDbBookings] = useState<OwnerBookingDto[] | null>(null);
+  const [dbInvoices, setDbInvoices] = useState<InsightInvoiceInput[]>([]);
+  const [dbReviews, setDbReviews] = useState<OwnerReviewDto[]>([]);
   const [walletSummary, setWalletSummary] = useState<{ balance: number; heldBalance: number }>({
     balance: 0,
     heldBalance: 0,
@@ -165,105 +288,63 @@ export default function OwnerDashboardPage() {
 
   const [range, setRange] = useState<RevenueRange>("monthly");
 
+  const applyOverviewPayload = (data: OverviewPayload) => {
+    setLoadError(false);
+    setWalletSummary(data.walletSummary);
+    setDbProps(data.props);
+    setHasProperties(data.hasProperties);
+    setDbBookings(data.books);
+    setDbInvoices(data.invs);
+    setDbReviews(data.revs);
+    setDynMetrics(data.dynMetrics);
+  };
+
   useEffect(() => {
-    let cancelled = false;
-    async function checkProperties() {
-      try {
-        const [propRes, bookRes, invRes, revRes, walletRes] = await Promise.all([
-          fetch("/api/properties?mine=true"),
-          fetch("/api/bookings"),
-          fetch("/api/invoices"),
-          fetch("/api/reviews"),
-          fetch("/api/wallet"),
-        ]);
-        if (walletRes.ok && !cancelled) {
-          const wJson = await walletRes.json().catch(() => null);
-          if (wJson?.data) {
-            setWalletSummary({
-              balance: Number(wJson.data.balance || 0),
-              heldBalance: Number(wJson.data.heldBalance || 0),
-            });
-          }
-        }
-        if (propRes.ok) {
-          const propJson = await propRes.json();
-          const props = Array.isArray(propJson.data) ? propJson.data : [];
-          if (!cancelled) {
-            setDbProps(props);
-            if (user && props.length === 0) {
-              setHasProperties(false);
-              setDbBookings([]);
-              setDbInvoices([]);
-              setDbReviews([]);
-            } else {
-              setHasProperties(true);
-              const books = bookRes.ok ? (await bookRes.json())?.data || [] : [];
-              setDbBookings(books);
-              const invs = invRes.ok ? (await invRes.json())?.data || [] : [];
-              setDbInvoices(invs);
-              const revs = revRes.ok ? (await revRes.json())?.data || [] : [];
-              setDbReviews(revs);
-
-              let totalRoomsCalc = 0;
-              for (const p of props) {
-                if (Array.isArray(p.roomTypes)) {
-                  for (const rt of p.roomTypes) {
-                    totalRoomsCalc += rt.total || 0;
-                  }
-                }
-              }
-
-              const pendingCalc = books.filter((b: any) => b.status === "PENDING").length;
-              const filledCalc = books.filter((b: any) => b.status === "ACTIVE").length;
-              const paidInvs = invs.filter((i: any) => i.status === "PAID");
-              const revenueCalc = paidInvs.reduce(
-                (acc: number, i: any) => acc + Number(i.amount || i.amountSnapshot || 0),
-                0
-              );
-              const unpaidInvs = invs.filter((i: any) => i.status !== "PAID");
-              const arrearsSumCalc = unpaidInvs.reduce(
-                (acc: number, i: any) => acc + Number(i.amount || i.amountSnapshot || 0),
-                0
-              );
-
-              setDynMetrics({
-                revenue: revenueCalc,
-                filled: filledCalc,
-                totalRooms: totalRoomsCalc,
-                arrears: unpaidInvs.length,
-                arrearsSum: arrearsSumCalc,
-                pendingCount: pendingCalc,
-              });
-            }
-          }
-        }
-      } catch {
-        if (!cancelled && user) {
-          setHasProperties(false);
-          setDbBookings([]);
-        }
-      }
-    }
-    if (ready) {
-      checkProperties();
-    }
-    return () => {
-      cancelled = true;
-    };
+    if (!ready) return;
+    const controller = new AbortController();
+    requestOwnerOverview(Boolean(user), controller.signal)
+      .then((data) => {
+        setLoadError(false);
+        setWalletSummary(data.walletSummary);
+        setDbProps(data.props);
+        setHasProperties(data.hasProperties);
+        setDbBookings(data.books);
+        setDbInvoices(data.invs);
+        setDbReviews(data.revs);
+        setDynMetrics(data.dynMetrics);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setLoadError(true);
+        setHasProperties(true);
+        setDbBookings((prev) => prev ?? []);
+      });
+    return () => controller.abort();
   }, [ready, user]);
+
+  const handleRetry = () => {
+    setIsRefreshing(true);
+    requestOwnerOverview(Boolean(user))
+      .then(applyOverviewPayload)
+      .catch(() => setLoadError(true))
+      .finally(() => setIsRefreshing(false));
+  };
 
   const monthNames = t.raw("months") as string[];
 
   // Pending bookings
   const dbPending = (dbBookings || [])
-    .filter((b: any) => b.status === "PENDING")
-    .map((b: any) => ({
+    .filter((b) => b.status === "PENDING")
+    .map((b) => ({
       id: b.id,
       code: b.code || b.id,
-      applicantName: b.applicant?.fullName || "Pemohon",
-      propertyName: b.property?.name || "Kost",
-      roomType: b.roomType?.name || "Kamar",
-      roomNumber: b.roomUnit?.number || "-",
+      applicantName: b.applicant?.fullName || b.applicantName || (isEn ? "Applicant" : "Pemohon"),
+      propertyName: b.property?.name || b.propertyName || "Kost",
+      roomType:
+        typeof b.roomType === "object" && b.roomType !== null
+          ? b.roomType.name || (isEn ? "Room" : "Kamar")
+          : b.roomType || (isEn ? "Room" : "Kamar"),
+      roomNumber: b.roomUnit?.number || b.roomNumber || "-",
       createdAt: b.createdAt,
       status: "pending" as const,
     }));
@@ -290,10 +371,10 @@ export default function OwnerDashboardPage() {
     const occ = Math.max(0, roomsCount - availCount);
     const pct = roomsCount > 0 ? Math.round((occ / roomsCount) * 100) : 0;
     const activeForProp = (dbBookings || []).filter(
-      (b: any) => (b.property?.slug === p.slug || b.propertyId === p.id) && b.status === "ACTIVE"
+      (b) => (b.property?.slug === p.slug || b.propertyId === p.id) && b.status === "ACTIVE"
     );
     const monthly = activeForProp.reduce(
-      (sum: number, b: any) => sum + Number(b.monthlyPriceSnapshot || b.monthlyPrice || 0),
+      (sum, b) => sum + Number(b.monthlyPriceSnapshot || b.monthlyPrice || 0),
       0
     );
     return { property: p, rooms: roomsCount, occ, pct, monthly };
@@ -315,9 +396,9 @@ export default function OwnerDashboardPage() {
       ? rated.reduce((s, r) => s + r.property.rating * r.property.reviewCount, 0) / reviewTotal
       : 0;
 
-  const dist = computeOwnerStarDistribution(dbReviews);
+  const dist = computeOwnerStarDistribution(dbReviews.map((rv) => ({ rating: rv.rating ?? 0 })));
 
-  const fmtDate = (iso: string) => {
+  const fmtDate = (iso?: string | null) => {
     if (!iso) return "-";
     const parsed = new Date(iso.includes("T") ? iso : `${iso}T00:00:00Z`);
     if (isNaN(parsed.getTime())) return iso;
@@ -330,16 +411,22 @@ export default function OwnerDashboardPage() {
   };
 
   const exportCsv = () => {
-    const header = ["ID", "Calon penyewa", "Properti", "Kamar", "Status", "Harga/bulan", "Diajukan"];
-    const dbRows = (dbBookings || []).map((b: any) => [
-      b.code || b.id,
-      b.applicant?.fullName || b.applicantName || "-",
-      b.property?.name || b.propertyName || "-",
-      b.roomType?.name ? `${b.roomType.name} (${b.roomUnit?.number || "-"})` : `${b.roomType} (${b.roomNumber})`,
-      b.status,
-      String(b.monthlyPriceSnapshot ?? b.monthlyPrice ?? 0),
-      b.createdAt,
-    ]);
+    const header = isEn
+      ? ["ID", "Applicant", "Property", "Room", "Status", "Monthly Price", "Submitted"]
+      : ["ID", "Calon penyewa", "Properti", "Kamar", "Status", "Harga/bulan", "Diajukan"];
+    const dbRows = (dbBookings || []).map((b) => {
+      const rtName =
+        typeof b.roomType === "object" && b.roomType !== null ? b.roomType.name : b.roomType;
+      return [
+        b.code || b.id,
+        b.applicant?.fullName || b.applicantName || "-",
+        b.property?.name || b.propertyName || "-",
+        `${rtName || "-"} (${b.roomUnit?.number || b.roomNumber || "-"})`,
+        b.status,
+        String(b.monthlyPriceSnapshot ?? b.monthlyPrice ?? 0),
+        b.createdAt,
+      ];
+    });
     const rows = dbRows;
     const csv = [header, ...rows]
       .map((r) => r.map((c) => `"${String(c).replaceAll('"', '""')}"`).join(","))
@@ -359,7 +446,15 @@ export default function OwnerDashboardPage() {
         ? (t.raw("years") as string[])
         : monthNames;
 
-  const chartData = computeOwnerChartData(dbInvoices, range, chartLabels);
+  const chartData = computeOwnerChartData(
+    dbInvoices.map((i) => ({
+      amount: Number(i.amount || i.amountSnapshot || 0),
+      status: i.status || undefined,
+      dueDate: i.dueDate || undefined,
+    })),
+    range,
+    chartLabels
+  );
 
   const revenueTotal = chartData.reduce((a, v) => a + v.value, 0);
   const chartConfig = {
@@ -373,44 +468,29 @@ export default function OwnerDashboardPage() {
   const displayArrearsSum = dynMetrics ? dynMetrics.arrearsSum : 0;
   const displayPending = dynMetrics ? dynMetrics.pendingCount : pending.length;
   const displayOccupancy = displayTotalRooms > 0 ? Math.round((displayFilled / displayTotalRooms) * 100) : 0;
-
-  const sparks = computeOwnerKpiSparks(dbInvoices, dbBookings || [], displayOccupancy);
+  const isInitialLoading = hasProperties === null || dbBookings === null;
 
   if (hasProperties === false) {
-    const displayName = user?.name ? user.name.split(" ")[0] : "Pemilik Kos";
+    const displayName = user?.name ? user.name.split(" ")[0] : (isEn ? "Owner" : "Pemilik Kos");
     return (
       <DashboardShell role="owner">
-        <div className="flex min-h-[60vh] flex-col items-center justify-center px-4 py-16 text-center">
-          <div className="mb-6 flex size-20 items-center justify-center rounded-2xl bg-nk-accent/10 text-nk-accent">
-            <svg
-              width="40"
-              height="40"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6" />
-            </svg>
+        <div className="flex min-h-[60vh] flex-col items-center justify-center rounded-xl border border-dashed border-nk-border bg-nk-surface/60 px-6 py-16 text-center">
+          <div className="mb-5 flex size-16 items-center justify-center rounded-xl border border-[#F3DFD7] bg-[#FDF8F6] text-nk-accent">
+            <Building2 className="size-7" aria-hidden="true" />
           </div>
-          <h1 className="text-3xl font-light tracking-tight text-nk-text sm:text-4xl">
-            Hai, <span className="font-semibold">{displayName}</span>!
+          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-nk-text sm:text-[28px]">
+            {isEn ? `Hi, ${displayName}!` : `Hai, ${displayName}!`}
           </h1>
-          <p className="mt-4 max-w-sm text-base text-nk-text-muted">
+          <p className="mt-2 max-w-sm text-sm text-nk-text-muted">
             {isEn
               ? "You don't have any listed properties yet. Add your first one to get started."
               : "Belum ada kos yang terdaftar. Tambahkan kos pertama untuk mulai."}
           </p>
-          <div className="mt-8">
-            <Link
-              href="/owner/properties/new"
-              className="inline-flex h-12 items-center justify-center rounded-lg bg-nk-accent px-8 text-sm font-medium text-nk-text-inverse shadow-sm transition-all hover:opacity-90 active:scale-[0.99]"
-            >
-              {isEn ? "Add Property" : "Tambah Kos"}
-            </Link>
+          <div className="mt-7">
+            <Button href="/owner/properties/new" variant="primary">
+              <Plus className="size-4" aria-hidden="true" />
+              <span>{t("addProperty")}</span>
+            </Button>
           </div>
         </div>
       </DashboardShell>
@@ -421,273 +501,322 @@ export default function OwnerDashboardPage() {
 
   return (
     <DashboardShell role="owner">
-      {/* Header */}
-      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-nk-text sm:text-3xl">
-            {t("welcome", { name: ownerName })}
-          </h1>
-          <p className="mt-1 text-sm text-nk-text-muted">{today}</p>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <Link
-            href="/owner/properties/new"
-            className="flex items-center gap-1.5 rounded-lg bg-nk-accent px-4 py-2 text-xs font-semibold text-nk-text-inverse shadow-sm transition-opacity hover:opacity-90"
-          >
-            <Plus className="size-4" />
-            <span>{t("addProperty")}</span>
-          </Link>
-          <button
-            type="button"
-            onClick={exportCsv}
-            className="flex items-center gap-1.5 rounded-lg border border-nk-border bg-nk-surface px-3.5 py-2 text-xs font-medium text-nk-text shadow-sm transition-colors hover:bg-nk-warm focus-visible:outline-2 focus-visible:outline-nk-accent"
-          >
-            <Download className="size-4 text-nk-text-muted" aria-hidden="true" />
-            <span>{t("exportCsv")}</span>
-          </button>
-        </div>
-      </div>
+      <div className="space-y-6">
+        {/* Header */}
+        <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-[-0.02em] text-nk-text sm:text-[28px]">
+              {t("welcome", { name: ownerName })}
+            </h1>
+            <p className="mt-1 text-sm text-nk-text-muted">{today}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button href="/owner/properties/new" variant="primary" size="sm" className="h-9 px-4">
+              <Plus className="size-4" aria-hidden="true" />
+              <span>{t("addProperty")}</span>
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={exportCsv} className="h-9 px-3.5">
+              <Download className="size-4 text-nk-text-muted" aria-hidden="true" />
+              <span>{t("exportCsv")}</span>
+            </Button>
+          </div>
+        </header>
 
-      {/* 4 Banded Stat Cards matching Admin Dashboard */}
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label={t("statRevenue")}
-          value={formatIDR(displayRevenue)}
-          note={
-            isEn
-              ? `0% commission · Escrow ${formatIDR(walletSummary.heldBalance)}`
-              : `0% komisi owner · Escrow ${formatIDR(walletSummary.heldBalance)}`
-          }
-          icon={TrendingUp}
-          tint={{ card: "bg-[#E9F4EC]", icon: "bg-[#CFE8D6] text-[#2F6B3C]" }}
-          spark={sparks.revenue}
-          sparkColor="#2F6B3C"
-        />
-        <StatCard
-          label={t("statOccupancy")}
-          value={`${displayOccupancy}%`}
-          note={t("statOccupancyNote", { filled: displayFilled, total: displayTotalRooms })}
-          icon={DoorOpen}
-          tint={{ card: "bg-[#FBF3DC]", icon: "bg-[#F3E3B8] text-[#8A6A1F]" }}
-          spark={sparks.occupancy}
-          sparkColor="#8A6A1F"
-        />
-        <StatCard
-          label={t("statNewBookings")}
-          value={String(displayPending)}
-          note={displayPending > 0 ? t("statNeedsResponse") : (isEn ? "No pending request" : "Tidak ada antrean")}
-          icon={Building2}
-          tint={{ card: "bg-[#E8EFF8]", icon: "bg-[#D3E0F0] text-[#33517C]" }}
-          spark={sparks.bookings}
-          sparkColor="#33517C"
-        />
-        <StatCard
-          label={t("statArrears")}
-          value={formatIDR(displayArrearsSum)}
-          note={t("statArrearsNote", { count: displayArrears })}
-          icon={AlertCircle}
-          tint={{ card: "bg-[#FAEAE8]", icon: "bg-[#F5D5D1] text-[#9C3B32]" }}
-          spark={sparks.arrears}
-          sparkColor="#9C3B32"
-        />
-      </div>
+        {loadError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EBC4C0] bg-[#FAEAE8] px-4 py-3 text-xs text-[#9C3B32]"
+          >
+            <span className="flex items-center gap-2 font-medium">
+              <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+              {isEn ? "Unable to load dashboard summary. Please try again." : "Gagal memuat ringkasan dashboard. Silakan coba lagi."}
+            </span>
+            <Button type="button" variant="outline" size="sm" onClick={handleRetry} disabled={isRefreshing}>
+              <RefreshCw className={isRefreshing ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />
+              {isEn ? "Retry" : "Coba Lagi"}
+            </Button>
+          </div>
+        )}
 
-      {/* Main 2-Column Grid */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Left Column (2 cols): Spotlight + Pending Bookings + Revenue Chart + Property Table */}
-        <div className="flex flex-col gap-6 lg:col-span-2">
-          {/* Spotlight / Top Performer Property */}
-          {best && (
-            <div className="rounded-xl border border-nk-border bg-gradient-to-r from-nk-surface via-nk-section/30 to-nk-surface p-5 shadow-sm">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-4">
-                  <div className="relative size-16 shrink-0 overflow-hidden rounded-xl border border-nk-border shadow-sm">
-                    <Image
-                      src={getKosImage(best.property.slug || best.property.imageSeed, "main")}
-                      alt={best.property.name}
-                      fill
-                      className="object-cover"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                        <StarIcon className="size-3 text-amber-500 fill-amber-500" />
-                        <span>{best.property.rating.toFixed(1)}</span>
-                      </span>
-                      <span className="text-xs font-semibold text-nk-accent">
-                        🏆 {t("topPerformer")}
-                      </span>
-                    </div>
-                    <Link
-                      href={`/owner/properties/${best.property.slug}`}
-                      className="mt-1 block text-base font-semibold text-nk-text hover:underline"
-                    >
-                      {best.property.name}
-                    </Link>
-                    <p className="text-xs text-nk-text-muted">
-                      {best.property.city} · {t("statOccupancyNote", { filled: best.occ, total: best.rooms })}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between border-t border-nk-border/60 pt-3 sm:border-0 sm:pt-0 sm:text-right">
-                  <div>
-                    <p className="text-xs text-nk-text-muted">{isEn ? "Active Rent" : "Sewa Berjalan"}</p>
-                    <p className="text-lg font-bold text-nk-text tabular-nums">
-                      {formatIDR(best.monthly)}
-                      <span className="text-xs font-normal text-nk-text-muted">{t("perMonth")}</span>
+        {isInitialLoading ? (
+          <OverviewSkeleton />
+        ) : (
+          <>
+            {/* Asymmetric 12-Col Overview Strip */}
+            <section
+              aria-label={isEn ? "Financial and occupancy overview" : "Ringkasan keuangan dan hunian"}
+              className="grid grid-cols-1 gap-4 xl:grid-cols-12"
+            >
+              {/* Primary Revenue & Escrow Ledger */}
+              <div className="flex flex-col justify-between rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 shadow-[0_1px_2px_rgba(28,25,23,0.04)] xl:col-span-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-nk-text-muted">{t("statRevenue")}</p>
+                    <p className="mt-2 text-3xl font-semibold tracking-[-0.03em] text-nk-text tabular-nums">
+                      {formatIDR(displayRevenue)}
                     </p>
                   </div>
                   <Link
-                    href={`/owner/properties/${best.property.slug}`}
-                    className="ml-4 rounded-lg bg-nk-accent px-4 py-2 text-xs font-medium text-nk-text-inverse transition-opacity hover:opacity-90 shadow-sm"
+                    href="/owner/wallet"
+                    className="shrink-0 rounded-lg border border-nk-border bg-nk-section px-2.5 py-1 text-xs font-medium text-nk-text transition-colors hover:border-nk-accent hover:text-nk-accent"
                   >
-                    {t("manageProperty")}
+                    {isEn ? "Wallet" : "Dompet"}
                   </Link>
                 </div>
-              </div>
-            </div>
-          )}
 
-          {/* Pending Bookings */}
-          <div className="rounded-xl border border-nk-border bg-nk-surface shadow-sm">
-            <div className="flex items-center justify-between border-b border-nk-border p-5">
-              <div>
-                <h2 className="text-base font-semibold text-nk-text">{t("bookingPending")}</h2>
-                <p className="text-xs text-nk-text-muted">
-                  {isEn ? "Tenant applications requiring your action" : "Pengajuan sewa yang menunggu konfirmasi"}
-                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1EFE9] pt-3.5 text-xs text-nk-text-muted">
+                  <span>{isEn ? "0% owner commission" : "0% komisi owner"}</span>
+                  <span className="font-medium text-[#8A6A1F] tabular-nums">
+                    Escrow {formatIDR(walletSummary.heldBalance)}
+                  </span>
+                </div>
               </div>
-              <Link
-                href="/owner/bookings"
-                className="text-xs font-medium text-nk-accent underline underline-offset-4 hover:text-nk-accent-dark"
-              >
-                {t("seeAll")}
-              </Link>
-            </div>
 
-            <div className="divide-y divide-nk-border">
-              {pending.slice(0, 4).map((b) => (
-                <div
-                  key={b.id}
-                  className="flex flex-col gap-3 p-4 transition-colors hover:bg-nk-warm/30 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-nk-accent/15 text-xs font-bold text-nk-accent">
-                      {b.applicantName.charAt(0).toUpperCase()}
+              {/* Operational Telemetry Panel */}
+              <div className="grid grid-cols-1 divide-y divide-[#F1EFE9] overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)] sm:grid-cols-3 sm:divide-x sm:divide-y-0 xl:col-span-7">
+                <div className="flex flex-col justify-between p-5">
+                  <div>
+                    <p className="text-xs font-medium text-nk-text-muted">{t("statOccupancy")}</p>
+                    <p className="mt-2 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
+                      {displayOccupancy}%
+                    </p>
+                  </div>
+                  <div className="mt-3 space-y-1.5">
+                    <Progress value={displayOccupancy} className="h-1.5 bg-nk-section [&>div]:bg-[#2F6B3C]" />
+                    <p className="text-xs text-nk-text-muted tabular-nums">
+                      {t("statOccupancyNote", { filled: displayFilled, total: displayTotalRooms })}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col justify-between p-5">
+                  <div>
+                    <p className="text-xs font-medium text-nk-text-muted">{t("statNewBookings")}</p>
+                    <p className="mt-2 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
+                      {displayPending}
+                    </p>
+                  </div>
+                  <p className="mt-3 text-xs font-medium text-[#8A6A1F]">
+                    {displayPending > 0 ? t("statNeedsResponse") : (isEn ? "All caught up" : "Tidak ada antrean")}
+                  </p>
+                </div>
+
+                <div className="flex flex-col justify-between p-5">
+                  <div>
+                    <p className="text-xs font-medium text-nk-text-muted">{t("statArrears")}</p>
+                    <p className="mt-2 text-2xl font-semibold tracking-tight text-[#9C3B32] tabular-nums">
+                      {formatIDR(displayArrearsSum)}
+                    </p>
+                  </div>
+                  <p className="mt-3 text-xs text-nk-text-muted tabular-nums">
+                    {t("statArrearsNote", { count: displayArrears })}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* Main 2-Column Grid */}
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+              {/* Left Column (2 cols): Spotlight + Pending Bookings + Revenue Chart + Property Table */}
+              <div className="flex flex-col gap-6 lg:col-span-2">
+                {/* Spotlight / Top Performer Property */}
+                {best && (
+                  <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-center gap-4 min-w-0">
+                        <div className="relative size-16 shrink-0 overflow-hidden rounded-xl border border-nk-border">
+                          <Image
+                            src={getKosImage(best.property.slug || best.property.imageSeed, "main")}
+                            alt={best.property.name}
+                            fill
+                            sizes="64px"
+                            className="object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#EAD9A8] bg-[#FBF3DC] px-2 py-0.5 text-[11px] font-semibold text-[#8A6A1F] tabular-nums">
+                              <StarIcon className="size-3 text-amber-500 fill-amber-500" />
+                              <span>{best.property.rating.toFixed(1)}</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-nk-accent">
+                              <Award className="size-3.5" aria-hidden="true" />
+                              {t("topPerformer")}
+                            </span>
+                          </div>
+                          <Link
+                            href={`/owner/properties/${best.property.slug}`}
+                            className="mt-1 block truncate text-base font-semibold text-nk-text hover:underline"
+                          >
+                            {best.property.name}
+                          </Link>
+                          <p className="text-xs text-nk-text-muted tabular-nums">
+                            {best.property.city} · {t("statOccupancyNote", { filled: best.occ, total: best.rooms })}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between border-t border-[#F1EFE9] pt-3 sm:border-0 sm:pt-0 sm:text-right shrink-0">
+                        <div>
+                          <p className="text-xs text-nk-text-muted">{isEn ? "Active Rent" : "Sewa Berjalan"}</p>
+                          <p className="text-lg font-semibold text-nk-text tabular-nums">
+                            {formatIDR(best.monthly)}
+                            <span className="text-xs font-normal text-nk-text-muted">{t("perMonth")}</span>
+                          </p>
+                        </div>
+                        <Button
+                          href={`/owner/properties/${best.property.slug}`}
+                          variant="primary"
+                          size="sm"
+                          className="ml-4"
+                        >
+                          {t("manageProperty")}
+                        </Button>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-nk-text">{b.applicantName}</p>
-                      <p className="truncate text-xs text-nk-text-muted">
-                        {b.propertyName} · {b.roomType} ({b.roomNumber})
+                  </div>
+                )}
+
+                {/* Pending Bookings */}
+                <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+                  <div className="flex items-center justify-between border-b border-nk-border p-5">
+                    <div>
+                      <h2 className="text-base font-semibold text-nk-text">{t("bookingPending")}</h2>
+                      <p className="text-xs text-nk-text-muted">
+                        {isEn ? "Tenant applications requiring your action" : "Pengajuan sewa yang menunggu konfirmasi"}
                       </p>
                     </div>
+                    <Link
+                      href="/owner/bookings"
+                      className="text-xs font-medium text-nk-accent underline underline-offset-4 hover:text-nk-accent-dark"
+                    >
+                      {t("seeAll")}
+                    </Link>
                   </div>
 
-                  <div className="flex items-center gap-3 self-end sm:self-center">
-                    <span className="text-xs text-nk-text-muted">
-                      {new Date(b.createdAt).toLocaleString(locale === "id" ? "id-ID" : "en-GB", {
-                        day: "numeric",
-                        month: "short",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => router.push("/owner/bookings")}
-                        className="rounded-lg bg-[#2F6B3C] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90 active:scale-95"
+                  <div className="divide-y divide-[#F1EFE9]">
+                    {pending.slice(0, 4).map((b) => (
+                      <div
+                        key={b.id}
+                        className="flex flex-col gap-3 p-4 transition-colors hover:bg-nk-warm/30 sm:flex-row sm:items-center sm:justify-between"
                       >
-                        {t("approve")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => router.push("/owner/bookings")}
-                        className="rounded-lg border border-red-200 bg-red-50/50 px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 active:scale-95"
-                      >
-                        {t("reject")}
-                      </button>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex size-9 shrink-0 items-center justify-center rounded-full border border-[#F3DFD7] bg-[#FDF8F6] text-xs font-semibold text-nk-accent">
+                            {b.applicantName.charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-nk-text">{b.applicantName}</p>
+                            <p className="truncate text-xs text-nk-text-muted">
+                              {b.propertyName} · {b.roomType} ({b.roomNumber})
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
+                          <span className="text-xs tabular-nums text-nk-text-muted">
+                            {new Date(b.createdAt).toLocaleString(locale === "id" ? "id-ID" : "en-GB", {
+                              day: "numeric",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="success"
+                              size="sm"
+                              onClick={() => router.push("/owner/bookings")}
+                            >
+                              {t("approve")}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              size="sm"
+                              onClick={() => router.push("/owner/bookings")}
+                            >
+                              {t("reject")}
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
+                    {pending.length === 0 && (
+                      <p className="p-8 text-center text-sm text-nk-text-muted">{t("noPending")}</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Revenue Chart with Range Pills */}
+                <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+                  <div className="flex flex-col gap-3 border-b border-nk-border pb-5 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h2 className="text-base font-semibold text-nk-text">{t("chartTitle")}</h2>
+                      <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                        <span className="text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
+                          {formatIDR(revenueTotal * 1_000_000)}
+                        </span>
+                        <StatusBadge color="green" className="tabular-nums">
+                          {t(`chartTrend${range.charAt(0).toUpperCase()}${range.slice(1)}`)}
+                        </StatusBadge>
+                        <span className="text-xs text-nk-text-muted">
+                          {t(`chartCompare${range.charAt(0).toUpperCase()}${range.slice(1)}`)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Segmented Control Range */}
+                    <div className="flex w-fit rounded-lg border border-nk-border bg-nk-section p-1 text-xs">
+                      {(["weekly", "monthly", "yearly"] as const).map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setRange(r)}
+                          className={cn(
+                            "rounded-md px-3 py-1.5 font-medium transition-colors cursor-pointer",
+                            range === r
+                              ? "bg-nk-surface text-nk-text shadow-xs"
+                              : "text-nk-text-muted hover:text-nk-text"
+                          )}
+                        >
+                          {t(`range${r.charAt(0).toUpperCase()}${r.slice(1)}`)}
+                        </button>
+                      ))}
                     </div>
                   </div>
+
+                  <ChartContainer config={chartConfig} className="mt-6 h-48 w-full">
+                    <BarChart accessibilityLayer data={chartData} margin={{ top: 8, left: 0, right: 0, bottom: 0 }}>
+                      <CartesianGrid vertical={false} strokeDasharray="3 3" opacity={0.3} />
+                      <XAxis
+                        dataKey="label"
+                        tickLine={false}
+                        axisLine={false}
+                        tickMargin={8}
+                        fontSize={11}
+                        interval="preserveStartEnd"
+                      />
+                      <ChartTooltip
+                        cursor={{ fill: "rgba(28,25,23,0.04)" }}
+                        content={
+                          <ChartTooltipContent
+                            hideLabel
+                            formatter={(value) => (
+                              <span className="font-semibold text-xs tabular-nums text-nk-text">
+                                {formatIDR(Number(value) * 1_000_000)}
+                              </span>
+                            )}
+                          />
+                        }
+                      />
+                      <Bar dataKey="value" fill="#C2633B" radius={[6, 6, 0, 0]} maxBarSize={44} />
+                    </BarChart>
+                  </ChartContainer>
                 </div>
-              ))}
 
-              {pending.length === 0 && (
-                <p className="p-8 text-center text-sm text-nk-text-muted">{t("noPending")}</p>
-              )}
-            </div>
-          </div>
-
-          {/* Revenue Chart with Range Pills */}
-          <div className="rounded-xl border border-nk-border bg-nk-surface p-6 shadow-sm">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-nk-border pb-5">
-              <div>
-                <h2 className="text-base font-semibold text-nk-text">{t("chartTitle")}</h2>
-                <div className="mt-1 flex items-baseline gap-2">
-                  <span className="text-2xl font-bold tracking-tight text-nk-text tabular-nums">
-                    {formatIDR(revenueTotal * 1_000_000)}
-                  </span>
-                  <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 border border-emerald-200">
-                    {t(`chartTrend${range.charAt(0).toUpperCase()}${range.slice(1)}`)}
-                  </span>
-                  <span className="text-xs text-nk-text-muted">
-                    {t(`chartCompare${range.charAt(0).toUpperCase()}${range.slice(1)}`)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Segmented Control Range */}
-              <div className="flex rounded-lg border border-nk-border bg-nk-section/60 p-1 text-xs">
-                {(["weekly", "monthly", "yearly"] as const).map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setRange(r)}
-                    className={cn(
-                      "rounded-md px-3 py-1.5 font-medium transition-all",
-                      range === r
-                        ? "bg-nk-surface text-nk-text shadow-sm"
-                        : "text-nk-text-muted hover:text-nk-text"
-                    )}
-                  >
-                    {t(`range${r.charAt(0).toUpperCase()}${r.slice(1)}`)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <ChartContainer config={chartConfig} className="mt-6 h-48 w-full">
-              <BarChart accessibilityLayer data={chartData} margin={{ top: 8, left: 0, right: 0, bottom: 0 }}>
-                <CartesianGrid vertical={false} strokeDasharray="3 3" opacity={0.3} />
-                <XAxis
-                  dataKey="label"
-                  tickLine={false}
-                  axisLine={false}
-                  tickMargin={8}
-                  fontSize={11}
-                  interval={0}
-                />
-                <ChartTooltip
-                  cursor={{ fill: "rgba(0,0,0,0.04)" }}
-                  content={
-                    <ChartTooltipContent
-                      hideLabel
-                      formatter={(value) => (
-                        <span className="font-semibold text-xs tabular-nums text-nk-text">
-                          Rp {(Number(value) * 1_000_000).toLocaleString("id-ID")}
-                        </span>
-                      )}
-                    />
-                  }
-                />
-                <Bar dataKey="value" fill="#2F6B3C" radius={[6, 6, 0, 0]} maxBarSize={48} />
-              </BarChart>
-            </ChartContainer>
-          </div>
-
-          {/* Properties Performance Table */}
-          <div className="rounded-xl border border-nk-border bg-nk-surface shadow-sm">
+                {/* Properties Performance Table */}
+                <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div className="flex items-center justify-between border-b border-nk-border p-5">
               <div>
                 <h2 className="text-base font-semibold text-nk-text">{t("perfTitle")}</h2>
@@ -727,14 +856,14 @@ export default function OwnerDashboardPage() {
                   ) : (
                     perfRows.map((r) => {
                       const tenantCount = (dbBookings || []).filter(
-                        (b: any) =>
+                        (b) =>
                           (b.property?.slug === r.property.slug || b.propertyId === r.property.id) &&
                           b.status === "ACTIVE"
                       ).length;
                       return (
                       <TableRow
                         key={r.property.slug}
-                        className="border-b border-nk-border transition-colors hover:bg-nk-warm/30 last:border-b-0"
+                        className="border-b border-[#F1EFE9] transition-colors hover:bg-nk-warm/30 last:border-b-0"
                       >
                         <TableCell className="px-5 py-3.5">
                           <div className="flex items-center gap-3">
@@ -743,6 +872,7 @@ export default function OwnerDashboardPage() {
                                 src={getKosImage(r.property.slug || r.property.imageSeed, "main")}
                                 alt={r.property.name}
                                 fill
+                                sizes="36px"
                                 className="object-cover"
                               />
                             </div>
@@ -765,7 +895,7 @@ export default function OwnerDashboardPage() {
                         <TableCell className="px-4 py-3.5">
                           {r.rooms > 0 ? (
                             <div className="flex min-w-28 items-center gap-2">
-                              <Progress value={r.pct} className="h-1.5 w-20 bg-nk-border [&>div]:bg-[#2F6B3C]" />
+                              <Progress value={r.pct} className="h-1.5 w-20 bg-nk-section [&>div]:bg-[#2F6B3C]" />
                               <span className="text-xs font-semibold tabular-nums text-nk-text">
                                 {r.pct}%
                               </span>
@@ -830,7 +960,7 @@ export default function OwnerDashboardPage() {
         {/* Right Column (1 col): Reviews + Recent Activity */}
         <div className="flex flex-col gap-6">
           {/* Tenant Reviews */}
-          <div className="rounded-xl border border-nk-border bg-nk-surface shadow-sm">
+          <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div className="border-b border-nk-border p-5">
               <h2 className="text-base font-semibold text-nk-text">{t("reviewsTitle")}</h2>
               <p className="text-xs text-nk-text-muted">
@@ -839,9 +969,9 @@ export default function OwnerDashboardPage() {
             </div>
 
             <div className="p-5">
-              <div className="flex items-center gap-5 border-b border-nk-border pb-5">
+              <div className="flex items-center gap-5 border-b border-[#F1EFE9] pb-5">
                 <div className="text-center">
-                  <p className="text-3xl font-extrabold text-nk-text tabular-nums">
+                  <p className="text-3xl font-bold text-nk-text tabular-nums">
                     {reviewAvg.toFixed(1)}
                   </p>
                   <div className="mt-1 flex items-center justify-center gap-0.5 text-amber-500">
@@ -857,19 +987,19 @@ export default function OwnerDashboardPage() {
                       />
                     ))}
                   </div>
-                  <p className="mt-1 text-[11px] text-nk-text-muted">
+                  <p className="mt-1 text-[11px] tabular-nums text-nk-text-muted">
                     {reviewTotal} {isEn ? "reviews" : "ulasan"}
                   </p>
                 </div>
                 <div className="flex-1 space-y-1.5">
                   {dist.map((d) => (
                     <div key={d.star} className="flex items-center gap-2 text-xs">
-                      <span className="w-3 text-right font-medium text-nk-text-muted">
+                      <span className="w-3 text-right font-medium tabular-nums text-nk-text-muted">
                         {d.star}
                       </span>
                       <Progress
                         value={d.pct}
-                        className="h-1.5 flex-1 bg-nk-border [&>div]:bg-amber-400"
+                        className="h-1.5 flex-1 bg-nk-section [&>div]:bg-amber-400"
                       />
                       <span className="w-6 text-right text-[11px] text-nk-text-muted tabular-nums">
                         {d.count}
@@ -886,7 +1016,7 @@ export default function OwnerDashboardPage() {
                     {isEn ? "No reviews yet." : "Belum ada ulasan."}
                   </div>
                 ) : (
-                  dbReviews.slice(0, 2).map((rv: any) => (
+                  dbReviews.slice(0, 2).map((rv) => (
                     <div
                       key={rv.id}
                       className="rounded-lg border border-nk-border bg-nk-section/30 p-3"
@@ -896,7 +1026,7 @@ export default function OwnerDashboardPage() {
                           {rv.author?.fullName || (isEn ? "Tenant" : "Penyewa")}
                         </p>
                         <div className="flex items-center text-amber-500">
-                          {Array.from({ length: rv.rating }).map((_, i) => (
+                          {Array.from({ length: Number(rv.rating || 0) }).map((_, i) => (
                             <StarIcon key={i} className="size-3 fill-amber-500 text-amber-500" />
                           ))}
                         </div>
@@ -904,7 +1034,7 @@ export default function OwnerDashboardPage() {
                       <p className="mt-1.5 line-clamp-2 text-xs text-nk-text-muted leading-relaxed">
                         {rv.body}
                       </p>
-                      <p className="mt-1 text-[10px] text-nk-text-muted">{fmtDate(rv.createdAt)}</p>
+                      <p className="mt-1 text-[10px] tabular-nums text-nk-text-muted">{fmtDate(rv.createdAt)}</p>
                     </div>
                   ))
                 )}
@@ -913,7 +1043,7 @@ export default function OwnerDashboardPage() {
           </div>
 
           {/* Recent Activity Timeline */}
-          <div className="rounded-xl border border-nk-border bg-nk-surface shadow-sm">
+          <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div className="border-b border-nk-border p-5">
               <h2 className="text-base font-semibold text-nk-text">{t("activity")}</h2>
               <p className="text-xs text-nk-text-muted">
@@ -927,7 +1057,7 @@ export default function OwnerDashboardPage() {
                   {isEn ? "No recent activity." : "Belum ada aktivitas terbaru."}
                 </div>
               ) : (
-                (dbBookings || []).slice(0, 5).map((b: any) => {
+                (dbBookings || []).slice(0, 5).map((b) => {
                   const isApproved = b.status === "ACTIVE" || b.status === "APPROVED_AWAITING_PAYMENT";
                   const isRejected = b.status === "REJECTED";
                   const IconComponent = isApproved ? CheckCircle2 : isRejected ? Clock : CalendarClock;
@@ -939,7 +1069,7 @@ export default function OwnerDashboardPage() {
                   const text = isEn
                     ? `Booking #${b.code || b.id} ${isApproved ? "approved" : isRejected ? "rejected" : "submitted"}`
                     : `Booking #${b.code || b.id} ${isApproved ? "disetujui" : isRejected ? "ditolak" : "diajukan"}`;
-                  const at = typeof b.createdAt === "string" ? b.createdAt.slice(0, 10) : "";
+                  const at = fmtDate(b.createdAt);
                   return (
                     <div key={b.id} className="flex items-start gap-3">
                       <div
@@ -948,11 +1078,11 @@ export default function OwnerDashboardPage() {
                           colorClass
                         )}
                       >
-                        <IconComponent className="size-3.5" />
+                        <IconComponent className="size-3.5" aria-hidden="true" />
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-medium text-nk-text leading-snug">{text}</p>
-                        <p className="mt-0.5 text-[11px] text-nk-text-muted">{at}</p>
+                        <p className="mt-0.5 text-[11px] tabular-nums text-nk-text-muted">{at}</p>
                       </div>
                     </div>
                   );
@@ -963,12 +1093,15 @@ export default function OwnerDashboardPage() {
         </div>
       </div>
 
-      {/* Operations & Room Insights Component */}
-      <OwnerDashboardInsights
-        pendingBookingsCount={dynMetrics?.pendingCount || pending.length}
-        properties={dbProps}
-        invoices={dbInvoices}
-      />
+            {/* Operations & Room Insights Component */}
+            <OwnerDashboardInsights
+              pendingBookingsCount={dynMetrics?.pendingCount || pending.length}
+              properties={dbProps}
+              invoices={dbInvoices}
+            />
+          </>
+        )}
+      </div>
     </DashboardShell>
   );
 }

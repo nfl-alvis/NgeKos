@@ -3,12 +3,31 @@
 import { useEffect, useState } from "react";
 import { useLocale } from "next-intl";
 import { CheckCircle2, ExternalLink, RefreshCw, Send, Unlink } from "lucide-react";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { toast } from "@/hooks/use-toast";
 
 interface TelegramStatus {
   connected: boolean;
   username: string | null;
   connectedAt: string | null;
+}
+
+async function fetchTelegramStatus(signal?: AbortSignal): Promise<TelegramStatus | null> {
+  const res = await fetch("/api/me", { signal });
+  if (!res.ok) return null;
+  const json = await res.json();
+  return json?.data?.telegram ?? null;
 }
 
 export default function TelegramConnectCard({
@@ -29,22 +48,38 @@ export default function TelegramConnectCard({
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [manualInput, setManualInput] = useState("");
   const [manualLoading, setManualLoading] = useState(false);
   const [connectUrl, setConnectUrl] = useState<string | null>(null);
   const [showManualReconnect, setShowManualReconnect] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  const fetchStatus = async () => {
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchTelegramStatus(controller.signal)
+      .then((tg) => {
+        if (tg) {
+          setStatus(tg);
+          onStatusChange?.(tg);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [onStatusChange]);
+
+  const refreshStatus = async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/me");
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.data?.telegram) {
-          setStatus(json.data.telegram);
-          onStatusChange?.(json.data.telegram);
-        }
+      const tg = await fetchTelegramStatus();
+      if (tg) {
+        setStatus(tg);
+        onStatusChange?.(tg);
       }
     } catch (err) {
       console.error("Gagal memeriksa status Telegram:", err);
@@ -52,10 +87,6 @@ export default function TelegramConnectCard({
       setLoading(false);
     }
   };
-
-  useEffect(() => {
-    fetchStatus();
-  }, []);
 
   const handleStartConnect = async () => {
     setConnecting(true);
@@ -72,7 +103,11 @@ export default function TelegramConnectCard({
         setMessage({ type: "success", text: msg });
         toast.success(msg);
       } else {
-        const msg = json?.error?.message || (isEn ? "Failed to generate Telegram connection link." : "Gagal membuat tautan koneksi Telegram.");
+        const msg =
+          json?.error?.message ||
+          (isEn
+            ? "Failed to generate Telegram connection link."
+            : "Gagal membuat tautan koneksi Telegram.");
         setMessage({ type: "error", text: msg });
         toast.error(msg);
       }
@@ -105,14 +140,18 @@ export default function TelegramConnectCard({
       const json = await res.json();
 
       if (res.ok && json?.data?.success) {
-        const msg = isEn ? "Telegram account linked successfully!" : "Akun Telegram berhasil dihubungkan secara manual!";
+        const msg = isEn
+          ? "Telegram account linked successfully!"
+          : "Akun Telegram berhasil dihubungkan secara manual!";
         setMessage({ type: "success", text: msg });
         toast.success(msg);
         setManualInput("");
         setShowManualReconnect(false);
-        await fetchStatus();
+        await refreshStatus();
       } else {
-        const msg = json?.error?.message || (isEn ? "Failed to link Telegram account." : "Gagal menghubungkan Telegram.");
+        const msg =
+          json?.error?.message ||
+          (isEn ? "Failed to link Telegram account." : "Gagal menghubungkan Telegram.");
         setMessage({ type: "error", text: msg });
         toast.error(msg);
       }
@@ -126,21 +165,19 @@ export default function TelegramConnectCard({
   };
 
   const handleDisconnect = async () => {
-    const confirmPrompt = isEn
-      ? "Are you sure you want to disconnect your Telegram account?"
-      : "Apakah Anda yakin ingin memutuskan tautan Telegram?";
-    if (!confirm(confirmPrompt)) return;
-
     setDisconnecting(true);
     setMessage(null);
     try {
       const res = await fetch("/api/owner/telegram/disconnect", { method: "POST" });
       if (res.ok) {
-        const msg = isEn ? "Telegram link disconnected successfully." : "Tautan Telegram berhasil diputuskan.";
+        const msg = isEn
+          ? "Telegram link disconnected successfully."
+          : "Tautan Telegram berhasil diputuskan.";
         setMessage({ type: "success", text: msg });
         toast.success(msg);
         setConnectUrl(null);
-        await fetchStatus();
+        setDisconnectOpen(false);
+        await refreshStatus();
       } else {
         const msg = isEn ? "Failed to disconnect Telegram." : "Gagal memutuskan tautan Telegram.";
         setMessage({ type: "error", text: msg });
@@ -156,32 +193,36 @@ export default function TelegramConnectCard({
   };
 
   return (
-    <div className="rounded-xl border border-nk-border bg-nk-surface p-6 shadow-sm">
-      <div className="flex items-center justify-between gap-4 pb-4">
-        <div className="flex items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#2AABEE]/15 text-[#2AABEE]">
-            <Send className="size-5" />
+    <section className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] sm:p-6">
+      <div className="flex items-start justify-between gap-4 pb-4">
+        <div className="flex items-start gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-[#B9CCE4] bg-[#E8EFF8] text-[#33517C]">
+            <Send className="size-4" aria-hidden="true" />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-medium text-nk-text">
+              <h2 className="text-base font-semibold text-nk-text">
                 {isEn
-                  ? isOwner ? "Telegram Bot Integration" : "Telegram Bot Notifications"
-                  : isOwner ? "Integrasi Telegram Bot" : "Notifikasi Telegram Bot"}
+                  ? isOwner
+                    ? "Telegram Bot Integration"
+                    : "Telegram Bot Notifications"
+                  : isOwner
+                    ? "Integrasi Telegram Bot"
+                    : "Notifikasi Telegram Bot"}
               </h2>
-              {status.connected ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 shadow-sm">
-                  <span className="size-1.5 rounded-full bg-emerald-600 animate-pulse" />
+              {loading ? (
+                <Skeleton className="h-5 w-24 rounded-full" />
+              ) : status.connected ? (
+                <StatusBadge color="green">
                   {isEn ? "Connected" : "Sudah Konek"}
-                </span>
+                </StatusBadge>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-800">
-                  <span className="size-1.5 rounded-full bg-amber-500" />
+                <StatusBadge color="yellow">
                   {isEn ? "Not Connected" : "Belum Terhubung"}
-                </span>
+                </StatusBadge>
               )}
             </div>
-            <p className="text-xs text-nk-text-muted mt-0.5">
+            <p className="mt-1 text-xs leading-relaxed text-nk-text-muted">
               {status.connected
                 ? isEn
                   ? "Your Telegram account is actively connected and ready to receive real-time notifications."
@@ -197,50 +238,54 @@ export default function TelegramConnectCard({
           </div>
         </div>
 
-        <button
+        <Button
           type="button"
-          onClick={fetchStatus}
+          variant="outline"
+          size="sm"
+          onClick={refreshStatus}
           disabled={loading}
-          title={isEn ? "Refresh status" : "Perbarui status"}
-          className="flex size-8 shrink-0 items-center justify-center rounded-md border border-nk-border text-nk-text-muted hover:bg-nk-warm hover:text-nk-text disabled:opacity-50 transition-colors"
+          aria-label={isEn ? "Refresh status" : "Perbarui status"}
+          className="size-8 shrink-0 p-0"
         >
-          <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
-        </button>
+          <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
+        </Button>
       </div>
 
       {message && (
         <div
-          className={`mb-4 rounded-md p-3 text-xs leading-relaxed ${
+          className={`mb-4 rounded-lg border p-3 text-xs leading-relaxed ${
             message.type === "success"
-              ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border border-red-200 bg-red-50 text-red-800"
+              ? "border-[#BFDCC5] bg-[#E9F4EC] text-[#2F6B3C]"
+              : "border-[#EBC4C0] bg-[#FAEAE8] text-[#9C3B32]"
           }`}
         >
           {message.text}
         </div>
       )}
 
-      {status.connected ? (
+      {loading ? (
+        <Skeleton className="h-24 w-full rounded-xl" />
+      ) : status.connected ? (
         <div className="space-y-4">
-          <div className="flex flex-col gap-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-4 rounded-xl border border-[#BFDCC5] bg-[#E9F4EC]/60 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 ring-2 ring-emerald-200">
-                <CheckCircle2 className="size-5" />
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[#BFDCC5] bg-nk-surface text-[#2F6B3C]">
+                <CheckCircle2 className="size-4" aria-hidden="true" />
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <p className="text-sm font-semibold text-emerald-950">
+                  <p className="text-sm font-semibold text-[#2F6B3C]">
                     {isEn ? "Telegram Connected" : "Telegram Sudah Konek"}
                   </p>
-                  <span className="rounded bg-emerald-200/80 px-1.5 py-0.5 text-[10px] font-medium text-emerald-900">
+                  <StatusBadge color="green" className="text-[10px]">
                     {isEn ? "Active" : "Aktif"}
-                  </span>
+                  </StatusBadge>
                 </div>
-                <p className="text-xs text-emerald-800 mt-0.5">
-                  {status.username ? `@${status.username}` : (isEn ? "Verified Account" : "Akun Terverifikasi")}
+                <p className="mt-0.5 text-xs text-nk-text-muted">
+                  {status.username ? `@${status.username}` : isEn ? "Verified Account" : "Akun Terverifikasi"}
                   {status.connectedAt && (
-                    <span className="ml-2 text-emerald-700/80">
-                      • {isEn ? "Connected since " : "Terhubung sejak "}
+                    <span className="ml-2 tabular-nums">
+                      · {isEn ? "Connected since " : "Terhubung sejak "}
                       {new Date(status.connectedAt).toLocaleDateString(isEn ? "en-US" : "id-ID", {
                         day: "numeric",
                         month: "long",
@@ -252,39 +297,53 @@ export default function TelegramConnectCard({
               </div>
             </div>
 
-            {/* Tombol Aksi: Rekonek & Putuskan Tautan */}
             <div className="flex flex-wrap items-center gap-2">
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 disabled={connecting}
                 onClick={handleStartConnect}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2AABEE] bg-white px-3.5 py-1.5 text-xs font-medium text-[#2AABEE] hover:bg-[#2AABEE]/10 active:scale-[0.98] transition-all disabled:opacity-50"
-                title={isEn ? "Open Telegram bot to reconnect your account" : "Buka Telegram bot untuk menghubungkan ulang akun"}
               >
-                <RefreshCw className={`size-3.5 ${connecting ? "animate-spin" : ""}`} />
-                <span>{connecting ? (isEn ? "Preparing..." : "Menyiapkan...") : (isEn ? "Reconnect Telegram" : "Rekonek Telegram")}</span>
-              </button>
+                <RefreshCw className={`size-3.5 ${connecting ? "animate-spin" : ""}`} aria-hidden="true" />
+                <span>
+                  {connecting
+                    ? isEn
+                      ? "Preparing..."
+                      : "Menyiapkan..."
+                    : isEn
+                      ? "Reconnect Telegram"
+                      : "Rekonek Telegram"}
+                </span>
+              </Button>
 
-              <button
+              <Button
                 type="button"
+                variant="destructive"
+                size="sm"
                 disabled={disconnecting}
-                onClick={handleDisconnect}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 active:scale-[0.98] transition-all disabled:opacity-50"
-                title={isEn ? "Disconnect Telegram bot" : "Putuskan koneksi bot Telegram"}
+                onClick={() => setDisconnectOpen(true)}
               >
-                <Unlink className="size-3.5" />
-                <span>{disconnecting ? (isEn ? "Disconnecting..." : "Memutuskan...") : (isEn ? "Disconnect" : "Putuskan")}</span>
-              </button>
+                <Unlink className="size-3.5" aria-hidden="true" />
+                <span>
+                  {disconnecting
+                    ? isEn
+                      ? "Disconnecting..."
+                      : "Memutuskan..."
+                    : isEn
+                      ? "Disconnect"
+                      : "Putuskan"}
+                </span>
+              </Button>
             </div>
           </div>
 
-          {/* Tautan langsung jika tombol Rekonek diklik */}
           {connectUrl && (
-            <div className="rounded-lg border border-[#2AABEE]/30 bg-[#2AABEE]/5 p-3.5 text-xs">
+            <div className="rounded-lg border border-[#B9CCE4] bg-[#E8EFF8]/60 p-3.5 text-xs">
               <p className="font-medium text-nk-text">
                 {isEn ? "Telegram Reconnection Link Generated:" : "Tautan Rekonek Telegram Telah Dibuat:"}
               </p>
-              <p className="text-nk-text-muted mt-0.5">
+              <p className="mt-0.5 text-nk-text-muted">
                 {isEn
                   ? "Open Telegram and tap the START button to complete your account reconnection."
                   : "Buka aplikasi Telegram dan klik tombol START untuk menyelesaikan proses rekonek akun Anda."}
@@ -293,15 +352,15 @@ export default function TelegramConnectCard({
                 href={connectUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="mt-2 inline-flex items-center gap-1.5 font-medium text-[#2AABEE] underline underline-offset-2"
+                className="mt-2 inline-flex items-center gap-1.5 font-medium text-[#33517C] underline underline-offset-2"
               >
                 <span>{isEn ? "Open Telegram Bot Now" : "Buka Bot Telegram Sekarang"}</span>
-                <ExternalLink className="size-3" />
+                <ExternalLink className="size-3" aria-hidden="true" />
               </a>
             </div>
           )}
 
-          <p className="text-xs text-nk-text-muted leading-relaxed">
+          <p className="text-xs leading-relaxed text-nk-text-muted">
             {isOwner
               ? isEn
                 ? "Every time a prospective tenant sends a message, you will receive an instant Telegram alert and can reply directly from the Messages dashboard."
@@ -311,17 +370,20 @@ export default function TelegramConnectCard({
                 : "Setiap ada pesan balasan dari pemilik kost atau update sewa, bot NgeKos akan mengirim notifikasi langsung ke Telegram Anda."}
           </p>
 
-          {/* Opsi Rekonek Manual via Toggle */}
-          <div className="border-t border-nk-border/80 pt-3">
+          <div className="border-t border-[#F1EFE9] pt-3">
             <button
               type="button"
               onClick={() => setShowManualReconnect(!showManualReconnect)}
-              className="text-xs text-nk-text-muted hover:text-nk-text underline underline-offset-2 flex items-center gap-1"
+              className="flex items-center gap-1 text-xs text-nk-text-muted underline underline-offset-2 transition-colors hover:text-nk-text cursor-pointer"
             >
               <span>
                 {showManualReconnect
-                  ? isEn ? "Close manual reconnect form" : "Tutup input rekonek manual"
-                  : isEn ? "Or switch Telegram account via manual username / Chat ID" : "Atau ganti akun Telegram via username/ID manual"}
+                  ? isEn
+                    ? "Close manual reconnect form"
+                    : "Tutup input rekonek manual"
+                  : isEn
+                    ? "Or switch Telegram account via manual username / Chat ID"
+                    : "Atau ganti akun Telegram via username/ID manual"}
               </span>
             </button>
 
@@ -330,21 +392,30 @@ export default function TelegramConnectCard({
                 <p className="mb-2 text-xs font-medium text-nk-text">
                   {isEn ? "Enter New Username or Chat ID" : "Masukkan Username Baru atau Chat ID"}
                 </p>
-                <form onSubmit={handleManualBind} className="flex gap-2">
-                  <input
+                <form onSubmit={handleManualBind} className="flex flex-col gap-2 sm:flex-row">
+                  <Input
                     type="text"
                     value={manualInput}
                     onChange={(e) => setManualInput(e.target.value)}
-                    placeholder={isEn ? "e.g. @your_username or Chat ID" : "Contoh: @username_baru atau Chat ID"}
-                    className="h-9 flex-1 rounded-lg border border-nk-border bg-nk-bg px-3 text-xs text-nk-text placeholder:text-nk-text-muted focus:border-nk-accent focus:outline-none"
+                    placeholder={
+                      isEn ? "e.g. @your_username or Chat ID" : "Contoh: @username_baru atau Chat ID"
+                    }
+                    className="h-9 flex-1 bg-nk-surface text-xs"
                   />
-                  <button
+                  <Button
                     type="submit"
+                    variant="primary"
+                    size="sm"
                     disabled={manualLoading || !manualInput.trim()}
-                    className="rounded-lg bg-nk-accent px-4 py-2 text-xs font-medium text-nk-text-inverse transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
-                    {manualLoading ? (isEn ? "Saving..." : "Menyimpan...") : (isEn ? "Save Account" : "Simpan Akun Baru")}
-                  </button>
+                    {manualLoading
+                      ? isEn
+                        ? "Saving..."
+                        : "Menyimpan..."
+                      : isEn
+                        ? "Save Account"
+                        : "Simpan Akun Baru"}
+                  </Button>
                 </form>
               </div>
             )}
@@ -364,27 +435,39 @@ export default function TelegramConnectCard({
                     : "Buka bot resmi di Telegram, lalu klik Start untuk menautkan akun Anda."}
                 </p>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="primary"
+                size="sm"
                 disabled={connecting}
                 onClick={handleStartConnect}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2AABEE] px-4 py-2.5 text-xs font-medium text-white shadow-sm transition-opacity hover:opacity-90 active:scale-[0.99] disabled:opacity-50"
+                className="shrink-0"
               >
-                <Send className="size-3.5" />
-                {connecting ? (isEn ? "Opening..." : "Membuka...") : (isEn ? "Open Telegram Bot" : "Buka Telegram Bot")}
-                <ExternalLink className="size-3" />
-              </button>
+                <Send className="size-3.5" aria-hidden="true" />
+                <span>
+                  {connecting
+                    ? isEn
+                      ? "Opening..."
+                      : "Membuka..."
+                    : isEn
+                      ? "Open Telegram Bot"
+                      : "Buka Telegram Bot"}
+                </span>
+                <ExternalLink className="size-3" aria-hidden="true" />
+              </Button>
             </div>
 
             {connectUrl && (
               <div className="mt-3 border-t border-nk-border pt-3">
                 <p className="text-[11px] text-nk-text-muted">
-                  {isEn ? "Or click this direct link if the window did not open automatically: " : "Atau klik link langsung ini jika jendela tidak terbuka otomatis: "}
+                  {isEn
+                    ? "Or click this direct link if the window did not open automatically: "
+                    : "Atau klik link langsung ini jika jendela tidak terbuka otomatis: "}
                   <a
                     href={connectUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-medium text-[#2AABEE] underline underline-offset-2"
+                    className="font-medium text-nk-accent underline underline-offset-2"
                   >
                     {isEn ? "Open Telegram Bot" : "Buka Bot Telegram"}
                   </a>
@@ -393,26 +476,34 @@ export default function TelegramConnectCard({
             )}
           </div>
 
-          {/* Opsi Input Manual */}
-          <div className="border-t border-nk-border pt-4">
+          <div className="border-t border-[#F1EFE9] pt-4">
             <p className="mb-2 text-xs font-medium text-nk-text">
-              {isEn ? "Or Enter Telegram Username / ID Manually" : "Atau Masukkan Username / ID Telegram Manual"}
+              {isEn
+                ? "Or Enter Telegram Username / ID Manually"
+                : "Atau Masukkan Username / ID Telegram Manual"}
             </p>
-            <form onSubmit={handleManualBind} className="flex gap-2">
-              <input
+            <form onSubmit={handleManualBind} className="flex flex-col gap-2 sm:flex-row">
+              <Input
                 type="text"
                 value={manualInput}
                 onChange={(e) => setManualInput(e.target.value)}
                 placeholder={isEn ? "e.g. @ratri_owner or Chat ID" : "Contoh: @ratri_owner atau Chat ID"}
-                className="h-9 flex-1 rounded-lg border border-nk-border bg-nk-bg px-3 text-xs text-nk-text placeholder:text-nk-text-muted focus:border-nk-accent focus:outline-none"
+                className="h-9 flex-1 bg-nk-surface text-xs"
               />
-              <button
+              <Button
                 type="submit"
+                variant="primary"
+                size="sm"
                 disabled={manualLoading || !manualInput.trim()}
-                className="rounded-lg bg-nk-accent px-4 py-2 text-xs font-medium text-nk-text-inverse transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                {manualLoading ? (isEn ? "Saving..." : "Menyimpan...") : (isEn ? "Connect" : "Hubungkan")}
-              </button>
+                {manualLoading
+                  ? isEn
+                    ? "Saving..."
+                    : "Menyimpan..."
+                  : isEn
+                    ? "Connect"
+                    : "Hubungkan"}
+              </Button>
             </form>
             <p className="mt-1.5 text-[11px] text-nk-text-muted">
               {isEn
@@ -422,6 +513,49 @@ export default function TelegramConnectCard({
           </div>
         </div>
       )}
-    </div>
+
+      {/* Confirmation dialog for disconnecting Telegram */}
+      <Dialog open={disconnectOpen} onOpenChange={setDisconnectOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>
+              {isEn ? "Disconnect Telegram?" : "Putuskan Tautan Telegram?"}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-nk-text-muted">
+              {isEn
+                ? "You will stop receiving instant Telegram notifications until you reconnect your account."
+                : "Anda tidak akan menerima notifikasi instan Telegram sampai menautkan ulang akun Anda."}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disconnecting}
+              onClick={() => setDisconnectOpen(false)}
+            >
+              {isEn ? "Cancel" : "Batal"}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={disconnecting}
+              onClick={handleDisconnect}
+              className="bg-[#9C3B32] hover:bg-[#7F2F28]"
+            >
+              {disconnecting
+                ? isEn
+                  ? "Disconnecting..."
+                  : "Memutuskan..."
+                : isEn
+                  ? "Yes, Disconnect"
+                  : "Ya, Putuskan"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
   );
 }

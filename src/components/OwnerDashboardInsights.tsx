@@ -29,6 +29,7 @@ import {
   type OwnerPropertyRoomLike,
 } from "@/lib/owner-dashboard-metrics";
 import { formatIDR } from "@/lib/utils";
+import { StatusBadge } from "@/components/StatusBadge";
 
 const ROOM_STATUS_KEYS = ["occupied", "available", "reserved", "repair"] as const;
 
@@ -47,6 +48,24 @@ interface InsightProperty extends OwnerPropertyRoomLike {
   status?: string;
 }
 
+export interface InsightInvoiceInput {
+  id: string;
+  code?: string | null;
+  status?: string | null;
+  tenantName?: string | null;
+  tenant?: { fullName?: string | null } | null;
+  notes?: string | null;
+  period?: string | null;
+  amountSnapshot?: number | string | null;
+  amount?: number | string | null;
+  dueDate?: string | null;
+}
+
+interface ConversationSummaryDto {
+  unreadCount?: number;
+  unread?: number;
+}
+
 export default function OwnerDashboardInsights({
   pendingBookingsCount,
   properties: initialProperties,
@@ -54,56 +73,60 @@ export default function OwnerDashboardInsights({
 }: {
   pendingBookingsCount?: number;
   properties?: InsightProperty[];
-  invoices?: any[];
+  invoices?: InsightInvoiceInput[];
 } = {}) {
   const t = useTranslations("owner.insights");
   const locale = useLocale();
   const isEn = locale === "en";
   const [fetchedProperties, setFetchedProperties] = useState<InsightProperty[]>([]);
-  const [fetchedInvoices, setFetchedInvoices] = useState<any[]>([]);
+  const [fetchedInvoices, setFetchedInvoices] = useState<InsightInvoiceInput[]>([]);
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
 
   useEffect(() => {
+    const controller = new AbortController();
+
     if (!initialProperties) {
-      fetch("/api/properties?mine=true")
+      fetch("/api/properties?mine=true", { signal: controller.signal })
         .then((res) => (res.ok ? res.json() : null))
         .then((json) => {
-          if (Array.isArray(json?.data)) setFetchedProperties(json.data);
+          if (Array.isArray(json?.data)) setFetchedProperties(json.data as InsightProperty[]);
         })
         .catch(() => {});
     }
 
     if (!initialInvoices) {
-      fetch("/api/invoices")
+      fetch("/api/invoices", { signal: controller.signal })
         .then((res) => (res.ok ? res.json() : null))
         .then((json) => {
-          if (Array.isArray(json?.data)) setFetchedInvoices(json.data);
+          if (Array.isArray(json?.data)) setFetchedInvoices(json.data as InsightInvoiceInput[]);
         })
         .catch(() => {});
     }
 
-    fetch("/api/conversations")
+    fetch("/api/conversations", { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         if (Array.isArray(json?.data)) {
-          const unread = json.data.reduce(
-            (sum: number, c: any) => sum + Number(c.unreadCount || c.unread || 0),
+          const unread = (json.data as ConversationSummaryDto[]).reduce(
+            (sum, c) => sum + Number(c.unreadCount || c.unread || 0),
             0
           );
           setUnreadMessagesCount(unread);
         }
       })
       .catch(() => {});
+
+    return () => controller.abort();
   }, [initialProperties, initialInvoices]);
 
   const properties = initialProperties ?? fetchedProperties;
   const rawInvoices = initialInvoices ?? fetchedInvoices;
   const unpaid = rawInvoices
-    .filter((i: any) => i.status !== "PAID" && i.status !== "CANCELLED")
-    .map((i: any) => ({
+    .filter((i) => i.status !== "PAID" && i.status !== "CANCELLED")
+    .map((i) => ({
       id: i.code || i.id,
-      tenantName: i.tenant?.fullName || i.tenantName || "Penyewa",
-      period: i.notes || i.period || "Periode Berjalan",
+      tenantName: i.tenant?.fullName || i.tenantName || (isEn ? "Tenant" : "Penyewa"),
+      period: i.notes || i.period || (isEn ? "Current billing cycle" : "Periode Berjalan"),
       amount: Number(i.amountSnapshot || i.amount || 0),
       dueDate: typeof i.dueDate === "string" ? i.dueDate.slice(0, 10) : "",
     }));
@@ -120,21 +143,21 @@ export default function OwnerDashboardInsights({
       count: pendingCount,
       href: "/owner/bookings",
       icon: CalendarClock,
-      iconColor: "bg-amber-100 text-amber-700",
+      toneClass: pendingCount > 0 ? "text-[#8A6A1F]" : "text-nk-text-muted",
     },
     {
       label: "messages",
       count: unreadMessagesCount,
       href: "/owner/messages",
       icon: MessageSquare,
-      iconColor: "bg-blue-100 text-blue-700",
+      toneClass: unreadMessagesCount > 0 ? "text-[#33517C]" : "text-nk-text-muted",
     },
     {
       label: "maintenance",
       count: maintenanceCount,
       href: "/owner/properties",
       icon: Wrench,
-      iconColor: "bg-rose-100 text-rose-700",
+      toneClass: maintenanceCount > 0 ? "text-[#9C3B32]" : "text-nk-text-muted",
     },
   ] as const;
 
@@ -164,7 +187,7 @@ export default function OwnerDashboardInsights({
   return (
     <section className="mt-10 space-y-6" aria-labelledby="operations-title">
       <div>
-        <h2 id="operations-title" className="text-xl font-bold tracking-tight text-nk-text">
+        <h2 id="operations-title" className="text-lg font-semibold tracking-tight text-nk-text sm:text-xl">
           {t("title")}
         </h2>
         <p className="mt-1 text-sm text-nk-text-muted">
@@ -174,29 +197,25 @@ export default function OwnerDashboardInsights({
         </p>
       </div>
 
-      {/* 3 Quick Action Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      {/* Unified Operational Shortcut Strip */}
+      <div className="grid grid-cols-1 divide-y divide-[#F1EFE9] overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
         {actions.map((action) => (
           <Link
             key={action.label}
             href={action.href}
-            className="group flex items-center justify-between rounded-xl border border-nk-border bg-nk-surface p-4 shadow-sm transition-all hover:border-nk-accent hover:shadow"
+            className="group flex items-center justify-between px-5 py-4 transition-colors hover:bg-nk-warm/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-nk-accent"
           >
-            <div className="flex items-center gap-3.5">
-              <div
-                className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${action.iconColor}`}
-              >
-                <action.icon className="size-5" aria-hidden="true" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-medium text-nk-text-muted">
+                <action.icon className={`size-3.5 shrink-0 ${action.toneClass}`} aria-hidden="true" />
+                <span>{t(action.label)}</span>
               </div>
-              <div>
-                <p className="text-2xl font-bold tracking-tight text-nk-text tabular-nums">
-                  {action.count}
-                </p>
-                <p className="text-xs font-medium text-nk-text-muted">{t(action.label)}</p>
-              </div>
+              <p className="mt-1.5 text-2xl font-semibold tracking-tight text-nk-text tabular-nums">
+                {action.count}
+              </p>
             </div>
             <ArrowUpRight
-              className="size-4 text-nk-text-muted transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-nk-accent"
+              className="size-4 shrink-0 text-nk-text-muted transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-nk-accent"
               aria-hidden="true"
             />
           </Link>
@@ -206,7 +225,7 @@ export default function OwnerDashboardInsights({
       {/* 2 Operations Cards */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Room Status by Property */}
-        <div className="rounded-xl border border-nk-border bg-nk-surface p-6 shadow-sm">
+        <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-nk-border pb-4">
             <div>
               <h3 className="text-base font-semibold text-nk-text">{t("properties")}</h3>
@@ -262,9 +281,9 @@ export default function OwnerDashboardInsights({
                   </p>
                 </div>
                 {selectedTotal > 0 && (
-                  <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800 border border-emerald-200">
+                  <StatusBadge color="green" className="tabular-nums">
                     {Math.round((selectedFilled / selectedTotal) * 100)}% {isEn ? "Occupied" : "Terisi"}
-                  </span>
+                  </StatusBadge>
                 )}
               </div>
 
@@ -349,7 +368,7 @@ export default function OwnerDashboardInsights({
         </div>
 
         {/* Unpaid Invoices */}
-        <div className="rounded-xl border border-nk-border bg-nk-surface p-6 shadow-sm">
+        <div className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
           <div className="mb-4 flex items-center justify-between border-b border-nk-border pb-4">
             <div>
               <h3 className="text-base font-semibold text-nk-text">{t("invoices")}</h3>
@@ -359,46 +378,49 @@ export default function OwnerDashboardInsights({
             </div>
             <Link
               href="/owner/invoices"
-              className="text-xs text-nk-accent underline underline-offset-4 hover:text-nk-accent-dark"
+              className="text-xs font-medium text-nk-accent underline underline-offset-4 hover:text-nk-accent-dark"
             >
               {t("seeInvoices")}
             </Link>
           </div>
 
-          <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50/60 p-4">
-            <p className="text-xs font-medium text-rose-800">{t("outstanding")}</p>
-            <p className="mt-1 text-2xl font-bold tracking-tight text-rose-900 tabular-nums">
+          <div className="mb-4 rounded-xl border border-[#EBC4C0] bg-[#FAEAE8]/70 p-4">
+            <p className="text-xs font-medium text-[#9C3B32]">{t("outstanding")}</p>
+            <p className="mt-1 text-2xl font-semibold tracking-tight text-[#9C3B32] tabular-nums">
               {formatIDR(unpaid.reduce((sum, invoice) => sum + invoice.amount, 0))}
             </p>
-            <p className="mt-0.5 text-xs text-rose-700/80">
+            <p className="mt-0.5 text-xs text-[#9C3B32]/80 tabular-nums">
               {t("invoiceCount", { count: unpaid.length })}
             </p>
           </div>
 
-          <div className="divide-y divide-nk-border">
-            {unpaid.slice(0, 3).map((invoice) => (
-              <div key={invoice.id} className="py-3 first:pt-0 last:pb-0">
-                <div className="flex items-baseline justify-between gap-2 text-xs">
-                  <p className="font-semibold text-nk-text">{invoice.tenantName}</p>
-                  <p className="font-bold text-[#9C3B32] tabular-nums">
-                    {formatIDR(invoice.amount)}
-                  </p>
+          <div className="divide-y divide-[#F1EFE9]">
+            {unpaid.slice(0, 3).map((invoice) => {
+              const dueLabel = invoice.dueDate
+                ? new Date(`${invoice.dueDate}T00:00:00Z`).toLocaleDateString(
+                    locale === "id" ? "id-ID" : "en-GB",
+                    { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }
+                  )
+                : "-";
+              return (
+                <div key={invoice.id} className="py-3 first:pt-0 last:pb-0">
+                  <div className="flex items-baseline justify-between gap-2 text-xs">
+                    <p className="font-semibold text-nk-text">{invoice.tenantName}</p>
+                    <p className="font-semibold text-[#9C3B32] tabular-nums">
+                      {formatIDR(invoice.amount)}
+                    </p>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-nk-text-muted">
+                    <span className="truncate">
+                      {invoice.id} · {invoice.period}
+                    </span>
+                    <span className="shrink-0 tabular-nums">
+                      {t("due", { date: dueLabel })}
+                    </span>
+                  </div>
                 </div>
-                <div className="mt-1 flex items-center justify-between text-[11px] text-nk-text-muted">
-                  <span>
-                    {invoice.id} · {invoice.period}
-                  </span>
-                  <span>
-                    {t("due", {
-                      date: new Date(`${invoice.dueDate}T00:00:00Z`).toLocaleDateString(
-                        locale === "id" ? "id-ID" : "en-GB",
-                        { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }
-                      ),
-                    })}
-                  </span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {unpaid.length === 0 && (

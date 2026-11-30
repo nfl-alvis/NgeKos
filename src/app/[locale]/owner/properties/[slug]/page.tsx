@@ -25,6 +25,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { toast } from "sonner";
 import { FACILITY_META, ROOM_FACILITY_KEYS } from "@/lib/data/facilities";
 import FacilityIcon from "@/components/FacilityIcon";
@@ -34,17 +43,14 @@ import PropertyPhotoManager from "@/components/owner/PropertyPhotoManager";
 import { getKosImage } from "@/lib/kosImages";
 import {
   AlertCircle,
-  Building2,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
-  CreditCard,
   DoorOpen,
   Edit2,
   ExternalLink,
-  IdCard,
   Image as ImageIcon,
   Loader2,
   MapPin,
@@ -55,8 +61,50 @@ import {
   Trash2,
   User,
   Users,
-  X,
 } from "lucide-react";
+
+interface ApiFacilityItem {
+  key?: string;
+}
+
+interface ApiRoomUnitDto {
+  id?: string;
+  number?: string;
+  unitNumber?: string;
+  floor?: string | number | null;
+  status?: string;
+}
+
+interface ApiRoomTypeDto {
+  id: string;
+  name: string;
+  pricePerMonth: number;
+  available?: number;
+  total?: number;
+  sizeM2?: number;
+  facilities?: Array<ApiFacilityItem | string>;
+  units?: ApiRoomUnitDto[];
+  rooms?: ApiRoomUnitDto[];
+}
+
+interface ApiPropertyDetailDto {
+  id: string;
+  slug: string;
+  name: string;
+  tagline?: string | null;
+  description: string;
+  city: string;
+  district: string;
+  address: string;
+  postalCode?: string | null;
+  gender?: string | null;
+  status?: string;
+  minPrice?: number | null;
+  distanceToCampusM?: number | null;
+  depositAmount?: number | null;
+  facilities?: Array<ApiFacilityItem | string>;
+  roomTypes?: ApiRoomTypeDto[];
+}
 
 export interface RoomUnit {
   number: string;
@@ -67,6 +115,198 @@ interface ExtendedRoomUnit extends RoomUnit {
   id?: string;
   roomTypeId?: string;
   floor?: string | null;
+}
+
+interface HydratedPropertyState {
+  property: Property;
+  units: ExtendedRoomUnit[];
+  postalCode: string;
+  deposit: string;
+  campusDistance: string;
+  cleanDesc: string;
+  patokan: string;
+  wajibKtp: boolean;
+  bolehPasutri: boolean;
+  wajibBukuNikah: boolean;
+  bolehBawaHewan: boolean;
+  dilarangMerokok: boolean;
+  bolehTerimaTamu: boolean;
+  aksesJamMalam: string;
+}
+
+async function fetchPropertyDetailSnapshot(
+  slug: string,
+  isEn: boolean,
+  signal?: AbortSignal
+): Promise<HydratedPropertyState> {
+  const res = await fetch(`/api/properties/${slug}`, { signal });
+  if (!res.ok) {
+    throw new Error(isEn ? "Failed to fetch property data" : "Gagal mengambil data properti");
+  }
+  const data = await res.json();
+  if (!data.success || !data.data) {
+    throw new Error(isEn ? "Property not found" : "Properti tidak ditemukan");
+  }
+
+  const p = data.data as ApiPropertyDetailDto;
+  const mappedProp: Property = {
+    id: p.id,
+    slug: p.slug,
+    name: p.name,
+    tagline: p.tagline ?? "",
+    description: p.description,
+    city: p.city,
+    district: p.district,
+    address: p.address,
+    gender: (p.gender?.toLowerCase() as Gender) || "mixed",
+    verified: p.status === "VERIFIED",
+    active: p.status === "VERIFIED",
+    rating: 4.8,
+    reviewCount: 0,
+    imageSeed: p.slug,
+    facilities: (p.facilities || []).map((f) => (typeof f === "string" ? f : f.key || "")) as Facility[],
+    minPrice: p.minPrice ?? 0,
+    distanceToCampusM: p.distanceToCampusM ?? 0,
+    depositInfo: p.depositAmount
+      ? `DP Rp ${p.depositAmount.toLocaleString(isEn ? "en-US" : "id-ID")}`
+      : isEn
+        ? "No deposit"
+        : "Tanpa deposit",
+    depositAmount: p.depositAmount ?? undefined,
+    verificationStatus:
+      p.status === "VERIFIED"
+        ? "verified"
+        : p.status === "REJECTED"
+          ? "rejected"
+          : "pending",
+    roomTypes: (p.roomTypes || []).map((rt) => ({
+      id: rt.id,
+      name: rt.name,
+      pricePerMonth: rt.pricePerMonth,
+      available: rt.available ?? 0,
+      total: rt.total ?? 0,
+      sizeM2: rt.sizeM2 ?? 12,
+      facilities: (rt.facilities || []).map((f) => (typeof f === "string" ? f : f.key || "")) as Facility[],
+    })),
+  };
+
+  const fullDesc = mappedProp.description || "";
+  let cleanDesc = fullDesc;
+  let wajibKtp = true;
+  let bolehPasutri = false;
+  let wajibBukuNikah = true;
+  let bolehBawaHewan = false;
+  let dilarangMerokok = true;
+  let bolehTerimaTamu = true;
+  let aksesJamMalam = "Akses 24 jam";
+
+  if (fullDesc.includes("Aturan & Ketentuan Kos:")) {
+    const parts = fullDesc.split("Aturan & Ketentuan Kos:");
+    cleanDesc = parts[0].trim();
+    const rulesBlock = parts[1] || "";
+    wajibKtp = rulesBlock.includes("Wajib sertakan KTP");
+    bolehPasutri = rulesBlock.includes("Boleh untuk pasutri");
+    wajibBukuNikah = rulesBlock.includes("buku nikah");
+    bolehBawaHewan = rulesBlock.includes("Boleh bawa hewan");
+    dilarangMerokok = rulesBlock.includes("Dilarang merokok");
+    bolehTerimaTamu = !rulesBlock.includes("Tidak diperkenankan menerima tamu");
+    if (rulesBlock.includes("Akses 24 Jam")) {
+      aksesJamMalam = "Akses 24 jam";
+    } else if (rulesBlock.includes("jam malam")) {
+      aksesJamMalam = "Ada jam malam";
+    }
+  }
+
+  let patokan = "";
+  if (cleanDesc.includes("Patokan:")) {
+    const landmarkParts = cleanDesc.split("Patokan:");
+    cleanDesc = landmarkParts[0].trim();
+    patokan = (landmarkParts[1] || "").trim();
+  }
+
+  const mappedUnits: ExtendedRoomUnit[] = [];
+  (p.roomTypes || []).forEach((rt) => {
+    const typeUnits = rt.units || rt.rooms || [];
+    typeUnits.forEach((r) => {
+      mappedUnits.push({
+        id: r.id,
+        roomTypeId: rt.id,
+        number: r.number || r.unitNumber || "00",
+        floor: r.floor ? String(r.floor) : "1",
+        status:
+          r.status === "AVAILABLE" || r.status === "kosong"
+            ? "kosong"
+            : r.status === "MAINTENANCE" || r.status === "maintenance"
+              ? "maintenance"
+              : r.status === "RESERVED" || r.status === "dipesan"
+                ? "dipesan"
+                : "terisi",
+      });
+    });
+  });
+
+  return {
+    property: mappedProp,
+    units: mappedUnits,
+    postalCode: p.postalCode || "",
+    deposit: p.depositAmount ? String(p.depositAmount) : "",
+    campusDistance: p.distanceToCampusM ? String(p.distanceToCampusM) : "",
+    cleanDesc,
+    patokan,
+    wajibKtp,
+    bolehPasutri,
+    wajibBukuNikah,
+    bolehBawaHewan,
+    dilarangMerokok,
+    bolehTerimaTamu,
+    aksesJamMalam,
+  };
+}
+
+const PROPERTY_BANK_OPTIONS = [
+  { value: "BCA", label: "BCA (Bank Central Asia)" },
+  { value: "Mandiri", label: "Bank Mandiri" },
+  { value: "BNI", label: "BNI (Bank Negara Indonesia)" },
+  { value: "BRI", label: "BRI (Bank Rakyat Indonesia)" },
+  { value: "CIMB Niaga", label: "CIMB Niaga" },
+  { value: "Bank Syariah Indonesia (BSI)", label: "Bank Syariah Indonesia (BSI)" },
+  { value: "Bank Jago", label: "Bank Jago" },
+  { value: "Jenius (BTPN)", label: "Jenius (BTPN)" },
+];
+
+function PropertyDetailSkeleton() {
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <Skeleton className="h-4 w-56" />
+        <div className="flex gap-2">
+          <Skeleton className="h-9 w-36 rounded-lg" />
+          <Skeleton className="h-9 w-36 rounded-lg" />
+        </div>
+      </div>
+      <div className="flex items-start gap-4 border-b border-nk-border pb-6">
+        <Skeleton className="h-16 w-20 shrink-0 rounded-lg" />
+        <div className="flex-1 space-y-2">
+          <Skeleton className="h-7 w-64" />
+          <Skeleton className="h-4 w-80 max-w-full" />
+        </div>
+      </div>
+      <div className="flex gap-6 border-b border-nk-border pb-3">
+        <Skeleton className="h-5 w-28" />
+        <Skeleton className="h-5 w-20" />
+        <Skeleton className="h-5 w-24" />
+      </div>
+      <Skeleton className="h-14 w-full rounded-xl" />
+      <div className="space-y-4">
+        {[1, 2].map((idx) => (
+          <div key={idx} className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-5 space-y-3">
+            <Skeleton className="h-5 w-48" />
+            <Skeleton className="h-4 w-64" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export default function OwnerPropertyDetailPage() {
@@ -223,100 +463,29 @@ export default function OwnerPropertyDetailPage() {
     female: { label: isEn ? "Female only" : "Khusus Putri", cls: "border-nk-dark-border bg-nk-warm text-nk-text" },
   };
 
-  const refreshProperty = async () => {
-    try {
-      const res = await fetch(`/api/properties/${params.slug}`);
-      if (!res.ok) {
-        throw new Error("Gagal mengambil data properti");
-      }
-      const data = await res.json();
-      if (!data.success || !data.data) {
-        throw new Error("Properti tidak ditemukan");
-      }
+  const applyHydratedState = useCallback(
+    (snap: HydratedPropertyState) => {
+      setProperty(snap.property);
+      setSettingsName(snap.property.name || "");
+      setSettingsTagline(snap.property.tagline || "");
+      setSettingsAddress(snap.property.address || "");
+      setSettingsCity(snap.property.city || "");
+      setSettingsDistrict(snap.property.district || "");
+      setSettingsPostal(snap.postalCode);
+      setSettingsGender(snap.property.gender || "mixed");
+      setSettingsDeposit(snap.deposit);
+      setSettingsCampusDistance(snap.campusDistance);
+      setSettingsFacilities(snap.property.facilities || []);
+      setSettingsWajibKtp(snap.wajibKtp);
+      setSettingsBolehPasutri(snap.bolehPasutri);
+      setSettingsWajibBukuNikah(snap.wajibBukuNikah);
+      setSettingsBolehBawaHewan(snap.bolehBawaHewan);
+      setSettingsDilarangMerokok(snap.dilarangMerokok);
+      setSettingsBolehTerimaTamu(snap.bolehTerimaTamu);
+      setSettingsAksesJamMalam(snap.aksesJamMalam);
+      setSettingsPatokan(snap.patokan);
+      setSettingsDesc(snap.cleanDesc);
 
-      const p = data.data;
-      const mappedProp: Property = {
-        id: p.id,
-        slug: p.slug,
-        name: p.name,
-        tagline: p.tagline ?? "",
-        description: p.description,
-        city: p.city,
-        district: p.district,
-        address: p.address,
-        gender: (p.gender?.toLowerCase() as Gender) || "mixed",
-        verified: p.status === "VERIFIED",
-        active: p.status === "VERIFIED",
-        rating: 4.8,
-        reviewCount: 0,
-        imageSeed: p.slug,
-        facilities: (p.facilities || []).map((f: any) => f.key || f),
-        minPrice: p.minPrice ?? 0,
-        distanceToCampusM: p.distanceToCampusM ?? 0,
-        depositInfo: p.depositAmount
-          ? `DP Rp ${p.depositAmount.toLocaleString("id-ID")}`
-          : "Tanpa deposit",
-        depositAmount: p.depositAmount,
-        verificationStatus:
-          p.status === "VERIFIED"
-            ? "verified"
-            : p.status === "REJECTED"
-              ? "rejected"
-              : "pending",
-        roomTypes: (p.roomTypes || []).map((rt: any) => ({
-          id: rt.id,
-          name: rt.name,
-          pricePerMonth: rt.pricePerMonth,
-          available: rt.available ?? 0,
-          total: rt.total ?? 0,
-          sizeM2: rt.sizeM2 ?? 12,
-          facilities: (rt.facilities || []).map((f: any) => f.key || f),
-        })),
-      };
-
-      setProperty(mappedProp);
-
-      // Populate Settings Edit Form State
-      setSettingsName(mappedProp.name || "");
-      setSettingsTagline(mappedProp.tagline || "");
-      setSettingsAddress(mappedProp.address || "");
-      setSettingsCity(mappedProp.city || "");
-      setSettingsDistrict(mappedProp.district || "");
-      setSettingsPostal(p.postalCode || "");
-      setSettingsGender(mappedProp.gender || "mixed");
-      setSettingsDeposit(p.depositAmount ? String(p.depositAmount) : "");
-      setSettingsCampusDistance(p.distanceToCampusM ? String(p.distanceToCampusM) : "");
-      setSettingsFacilities(mappedProp.facilities || []);
-
-      // Parse rules from description
-      const fullDesc = mappedProp.description || "";
-      let cleanDesc = fullDesc;
-      if (fullDesc.includes("Aturan & Ketentuan Kos:")) {
-        const parts = fullDesc.split("Aturan & Ketentuan Kos:");
-        cleanDesc = parts[0].trim();
-        const rulesBlock = parts[1] || "";
-        setSettingsWajibKtp(rulesBlock.includes("Wajib sertakan KTP"));
-        setSettingsBolehPasutri(rulesBlock.includes("Boleh untuk pasutri"));
-        setSettingsWajibBukuNikah(rulesBlock.includes("buku nikah"));
-        setSettingsBolehBawaHewan(rulesBlock.includes("Boleh bawa hewan"));
-        setSettingsDilarangMerokok(rulesBlock.includes("Dilarang merokok"));
-        setSettingsBolehTerimaTamu(!rulesBlock.includes("Tidak diperkenankan menerima tamu"));
-        if (rulesBlock.includes("Akses 24 Jam")) {
-          setSettingsAksesJamMalam("Akses 24 jam");
-        } else if (rulesBlock.includes("jam malam")) {
-          setSettingsAksesJamMalam("Ada jam malam");
-        }
-      }
-
-      // Check patokan landmark
-      if (cleanDesc.includes("Patokan:")) {
-        const landmarkParts = cleanDesc.split("Patokan:");
-        cleanDesc = landmarkParts[0].trim();
-        setSettingsPatokan((landmarkParts[1] || "").trim());
-      }
-      setSettingsDesc(cleanDesc);
-
-      // Attempt to load saved bank account info
       try {
         const savedBankRaw = localStorage.getItem("ngekos_saved_bank_account_v1");
         if (savedBankRaw) {
@@ -327,38 +496,23 @@ export default function OwnerPropertyDetailPage() {
         }
       } catch {}
 
-      // Map Room Units
-      const mappedUnits: ExtendedRoomUnit[] = [];
-      (p.roomTypes || []).forEach((rt: any) => {
-        const typeUnits = rt.units || rt.rooms || [];
-        typeUnits.forEach((r: any) => {
-          mappedUnits.push({
-            id: r.id,
-            roomTypeId: rt.id,
-            number: r.number || r.unitNumber || "00",
-            floor: r.floor ? String(r.floor) : "1",
-            status:
-              r.status === "AVAILABLE" || r.status === "kosong"
-                ? "kosong"
-                : r.status === "MAINTENANCE" || r.status === "maintenance"
-                  ? "maintenance"
-                  : r.status === "RESERVED" || r.status === "dipesan"
-                    ? "dipesan"
-                    : "terisi",
-          });
-        });
-      });
-
       setRooms((prev) => ({
         ...prev,
-        [p.slug]: mappedUnits,
-        [params.slug]: mappedUnits,
-        ...(property?.slug ? { [property.slug]: mappedUnits } : {}),
+        [snap.property.slug]: snap.units,
+        [params.slug]: snap.units,
       }));
 
-      if (mappedProp.roomTypes.length > 0 && !openType) {
-        setOpenType(mappedProp.roomTypes[0].id);
+      if (snap.property.roomTypes.length > 0) {
+        setOpenType((prev) => prev ?? snap.property.roomTypes[0].id);
       }
+    },
+    [params.slug]
+  );
+
+  const refreshProperty = async () => {
+    try {
+      const snap = await fetchPropertyDetailSnapshot(params.slug, isEn);
+      applyHydratedState(snap);
     } catch (err: unknown) {
       setActionError(
         err instanceof Error ? err.message : isEn ? "Failed to load property." : "Gagal memuat properti."
@@ -369,18 +523,27 @@ export default function OwnerPropertyDetailPage() {
   };
 
   useEffect(() => {
-    refreshProperty();
-  }, [params.slug]);
+    const controller = new AbortController();
+    fetchPropertyDetailSnapshot(params.slug, isEn, controller.signal)
+      .then((snap) => applyHydratedState(snap))
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setActionError(
+          err instanceof Error ? err.message : isEn ? "Failed to load property." : "Gagal memuat properti."
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [params.slug, isEn, applyHydratedState]);
 
   if (loading) {
     return (
       <DashboardShell role="owner">
-        <div className="py-24 text-center">
-          <Loader2 className="mx-auto size-7 animate-spin text-nk-accent mb-3" />
-          <p className="text-xs text-nk-text-muted">
-            {isEn ? "Loading property details..." : "Memuat data kos..."}
-          </p>
-        </div>
+        <PropertyDetailSkeleton />
       </DashboardShell>
     );
   }
@@ -867,28 +1030,29 @@ export default function OwnerPropertyDetailPage() {
           </span>
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href={`/kost/${property.slug}`}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg border border-nk-border bg-nk-surface px-3 py-1.5 text-xs font-medium text-nk-text transition-colors hover:bg-nk-warm"
           >
-            <ExternalLink className="size-3 text-nk-text-muted" />
-            <span>{isEn ? "View live listing" : "Lihat listing"}</span>
+            <ExternalLink className="size-3 text-nk-text-muted" aria-hidden="true" />
+            <span>{isEn ? "View Live Listing" : "Lihat Listing Publik"}</span>
           </Link>
 
           {tab === "settings" && (
-            <button
+            <Button
               type="button"
+              variant="primary"
+              size="sm"
               onClick={() => handleSaveSettings()}
               disabled={savingSettings}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-nk-accent px-3.5 py-1.5 text-xs font-medium text-nk-text-inverse transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
             >
               {savingSettings ? (
-                <Loader2 className="size-3 animate-spin" />
+                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
               ) : (
-                <Save className="size-3" />
+                <Save className="size-3" aria-hidden="true" />
               )}
               <span>
                 {savingSettings
@@ -899,18 +1063,19 @@ export default function OwnerPropertyDetailPage() {
                     ? "Save changes"
                     : "Simpan"}
               </span>
-            </button>
+            </Button>
           )}
 
           {tab === "rooms" && (
-            <button
+            <Button
               type="button"
+              variant="primary"
+              size="sm"
               onClick={() => setAddTypeOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-nk-accent px-3.5 py-1.5 text-xs font-medium text-nk-text-inverse transition-opacity hover:opacity-90 active:scale-[0.99] cursor-pointer"
             >
-              <Plus className="size-3.5" />
+              <Plus className="size-3.5" aria-hidden="true" />
               <span>{isEn ? "Add room type" : t("addRoomType")}</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -927,7 +1092,7 @@ export default function OwnerPropertyDetailPage() {
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl sm:text-2xl font-medium tracking-tight text-nk-text truncate">
+              <h1 className="text-2xl font-semibold tracking-[-0.02em] text-nk-text sm:text-[28px] break-words">
                 {property.name}
               </h1>
               {property.verificationStatus === "verified" && (
@@ -952,10 +1117,10 @@ export default function OwnerPropertyDetailPage() {
                 {genderMap[property.gender]?.label ?? (isEn ? "Mixed" : "Campuran")}
               </span>
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-nk-text-muted">
-              <span className="flex items-center gap-1">
-                <MapPin className="size-3 text-nk-accent" />
-                <span className="truncate max-w-md">
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-nk-text-muted min-w-0">
+              <span className="flex items-center gap-1 min-w-0 max-w-full">
+                <MapPin className="size-3 shrink-0 text-nk-accent" />
+                <span className="truncate">
                   {property.address}, {property.district}, {property.city}
                 </span>
               </span>
@@ -969,8 +1134,8 @@ export default function OwnerPropertyDetailPage() {
       </div>
 
       {/* Modern Underlined Tabs Navigation */}
-      <div className="mb-8 border-b border-nk-border">
-        <div className="flex gap-8">
+      <div className="no-scrollbar mb-8 overflow-x-auto border-b border-nk-border">
+        <div className="flex gap-8 min-w-max">
           {tabs.map((item) => {
             const active = tab === item.id;
             const Icon = item.icon;
@@ -1010,8 +1175,8 @@ export default function OwnerPropertyDetailPage() {
       {tab === "rooms" && (
         <div className="space-y-6">
           {/* Action Bar & Status Legend */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-nk-border bg-nk-surface p-4 shadow-xs">
-            <div className="flex flex-wrap items-center gap-3 text-xs text-nk-text-muted">
+          <div className="flex flex-col gap-3 rounded-xl border border-[#E5E4DE] bg-nk-surface p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)] sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums text-nk-text-muted">
               <span className="font-medium text-nk-text">
                 {isEn ? "Status:" : "Status Kamar:"}
               </span>
@@ -1081,7 +1246,7 @@ export default function OwnerPropertyDetailPage() {
               return (
                 <div
                   key={rt.id}
-                  className="rounded-xl border border-nk-border bg-nk-surface shadow-xs transition-all overflow-hidden"
+                  className="overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition-colors"
                 >
                   {/* Header Tipe Kamar */}
                   <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between bg-nk-surface border-b border-nk-border/60">
@@ -1108,7 +1273,7 @@ export default function OwnerPropertyDetailPage() {
                             {rt.sizeM2 ?? 12} m²
                           </span>
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-nk-text-muted">
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums text-nk-text-muted">
                           <span className="font-semibold text-nk-accent">
                             {formatIDR(rt.pricePerMonth)}
                             <span className="font-normal text-nk-text-muted">
@@ -1603,20 +1768,26 @@ export default function OwnerPropertyDetailPage() {
                     <Label htmlFor="prop-kriteria" className="text-xs font-medium text-nk-text">
                       {isEn ? "Tenant Criteria" : "Kriteria Profesi Penyewa"}
                     </Label>
-                    <div className="relative mt-1.5">
-                      <select
-                        id="prop-kriteria"
-                        value={settingsKriteriaPenyewa}
-                        onChange={(e) => setSettingsKriteriaPenyewa(e.target.value)}
-                        className="w-full appearance-none rounded-lg border border-nk-border bg-nk-surface px-3 py-2 text-xs sm:text-sm text-nk-text outline-none focus:border-nk-accent focus:ring-1 focus:ring-nk-accent cursor-pointer pr-8"
-                      >
-                        <option value="Bisa untuk Semua">{isEn ? "Open to all (General)" : "Bisa untuk Semua (Umum)"}</option>
-                        <option value="Khusus Mahasiswa">{isEn ? "Students only" : "Khusus Mahasiswa"}</option>
-                        <option value="Khusus Karyawan">{isEn ? "Professionals only" : "Khusus Karyawan"}</option>
-                        <option value="Mahasiswa & Karyawan">{isEn ? "Students & Professionals" : "Mahasiswa & Karyawan"}</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted" />
-                    </div>
+                    <Select
+                      value={settingsKriteriaPenyewa}
+                      onValueChange={(v) => v && setSettingsKriteriaPenyewa(v)}
+                      items={[
+                        { value: "Bisa untuk Semua", label: isEn ? "Open to all (General)" : "Bisa untuk Semua (Umum)" },
+                        { value: "Khusus Mahasiswa", label: isEn ? "Students only" : "Khusus Mahasiswa" },
+                        { value: "Khusus Karyawan", label: isEn ? "Professionals only" : "Khusus Karyawan" },
+                        { value: "Mahasiswa & Karyawan", label: isEn ? "Students & Professionals" : "Mahasiswa & Karyawan" },
+                      ]}
+                    >
+                      <SelectTrigger id="prop-kriteria" className="mt-1.5 w-full bg-nk-surface">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="Bisa untuk Semua">{isEn ? "Open to all (General)" : "Bisa untuk Semua (Umum)"}</SelectItem>
+                        <SelectItem value="Khusus Mahasiswa">{isEn ? "Students only" : "Khusus Mahasiswa"}</SelectItem>
+                        <SelectItem value="Khusus Karyawan">{isEn ? "Professionals only" : "Khusus Karyawan"}</SelectItem>
+                        <SelectItem value="Mahasiswa & Karyawan">{isEn ? "Students & Professionals" : "Mahasiswa & Karyawan"}</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div>
@@ -1802,7 +1973,7 @@ export default function OwnerPropertyDetailPage() {
                         )}
                       >
                         <div className="flex items-center gap-2 truncate">
-                          <FacilityIcon facility={f as any} className="size-4 shrink-0 text-nk-accent" />
+                          <FacilityIcon facility={f} className="size-4 shrink-0 text-nk-accent" />
                           <span className="truncate">
                             {isEn ? FACILITY_META[f]?.labelEn || f : FACILITY_META[f]?.labelId || f}
                           </span>
@@ -1840,24 +2011,22 @@ export default function OwnerPropertyDetailPage() {
                     <Label htmlFor="prop-bank" className="text-xs font-medium text-nk-text">
                       {isEn ? "Bank Name" : "Nama Bank"}
                     </Label>
-                    <div className="relative mt-1.5">
-                      <select
-                        id="prop-bank"
-                        value={settingsBank}
-                        onChange={(e) => setSettingsBank(e.target.value)}
-                        className="w-full appearance-none rounded-lg border border-nk-border bg-nk-surface px-3 py-2 text-xs sm:text-sm text-nk-text outline-none focus:border-nk-accent focus:ring-1 focus:ring-nk-accent cursor-pointer pr-8"
-                      >
-                        <option value="BCA">BCA (Bank Central Asia)</option>
-                        <option value="Mandiri">Bank Mandiri</option>
-                        <option value="BNI">BNI (Bank Negara Indonesia)</option>
-                        <option value="BRI">BRI (Bank Rakyat Indonesia)</option>
-                        <option value="CIMB Niaga">CIMB Niaga</option>
-                        <option value="Bank Syariah Indonesia (BSI)">Bank Syariah Indonesia (BSI)</option>
-                        <option value="Bank Jago">Bank Jago</option>
-                        <option value="Jenius (BTPN)">Jenius (BTPN)</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-nk-text-muted" />
-                    </div>
+                    <Select
+                      value={settingsBank}
+                      onValueChange={(v) => v && setSettingsBank(v)}
+                      items={PROPERTY_BANK_OPTIONS}
+                    >
+                      <SelectTrigger id="prop-bank" className="mt-1.5 w-full bg-nk-surface">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PROPERTY_BANK_OPTIONS.map((b) => (
+                          <SelectItem key={b.value} value={b.value}>
+                            {b.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div>
@@ -2177,18 +2346,22 @@ export default function OwnerPropertyDetailPage() {
                 <Label htmlFor="new-unit-roomtype" className="text-xs">
                   {isEn ? "Room Type *" : "Tipe Kamar *"}
                 </Label>
-                <select
-                  id="new-unit-roomtype"
+                <Select
                   value={targetRoomTypeId || property.roomTypes[0]?.id || ""}
-                  onChange={(e) => setTargetRoomTypeId(e.target.value)}
-                  className="mt-1 block w-full rounded-lg border border-nk-border bg-nk-surface px-3 py-2 text-xs text-nk-text focus:border-nk-accent focus:outline-none focus:ring-1 focus:ring-nk-accent"
+                  onValueChange={(v) => v && setTargetRoomTypeId(v)}
+                  items={property.roomTypes.map((rt) => ({ value: rt.id, label: rt.name }))}
                 >
-                  {property.roomTypes.map((rt) => (
-                    <option key={rt.id} value={rt.id}>
-                      {rt.name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="new-unit-roomtype" className="mt-1 w-full bg-nk-surface">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {property.roomTypes.map((rt) => (
+                      <SelectItem key={rt.id} value={rt.id}>
+                        {rt.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             ) : property.roomTypes.length === 1 ? (
               <div className="rounded-lg bg-nk-warm/70 px-3 py-2 text-xs">

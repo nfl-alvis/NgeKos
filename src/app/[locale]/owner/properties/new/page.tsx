@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import DashboardShell from "@/components/DashboardShell";
@@ -17,7 +16,6 @@ import {
   XCircle,
   BedDouble,
   Camera,
-  Check,
   CheckCircle2,
   ChevronRight,
   ChevronLeft,
@@ -25,60 +23,45 @@ import {
   Plus,
   Minus,
   Trash2,
-  UploadCloud,
   ShieldCheck,
   Sparkles,
-  Coins,
   FileText,
   CreditCard,
   AlertCircle,
   Loader2,
-  Navigation,
   Bed,
   DoorOpen,
   Bath,
   ImagePlus,
   Wifi,
-  Zap,
-  ZapOff,
   Utensils,
   Droplets,
-  Droplet,
   Refrigerator,
   Video,
   KeyRound,
-  UserCheck,
   Bike,
   Car,
-  Fan,
   Wind,
-  AirVent,
-  AppWindow,
   Armchair,
-  Shirt,
-  Flame,
-  Tv,
   Sofa,
-  Sun,
-  SunMedium,
-  Trees,
   Flower2,
   Cigarette,
   Clock,
-  Moon,
   GraduationCap,
-  Heart,
-  PawPrint,
   Ban,
   IdCard,
   AlertTriangle,
   Users,
   Briefcase,
-  VolumeX,
-  ShieldAlert,
-  FileCheck,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -103,13 +86,62 @@ const InteractiveMapPicker = dynamic(
 );
 
 const STEPS = [
-  { id: 1, label: "Data Kos", icon: Building2 },
-  { id: 2, label: "Kamar Kos", icon: BedDouble },
-  { id: 3, label: "Foto Kos", icon: Camera },
-  { id: 4, label: "Fasilitas", icon: Sparkles },
-  { id: 5, label: "Peraturan", icon: FileText },
-  { id: 6, label: "Data Rekening", icon: CreditCard },
+  { id: 1, labelId: "Data Kos", labelEn: "Property Info", icon: Building2 },
+  { id: 2, labelId: "Kamar Kos", labelEn: "Rooms & Pricing", icon: BedDouble },
+  { id: 3, labelId: "Foto Kos", labelEn: "Photos", icon: Camera },
+  { id: 4, labelId: "Fasilitas", labelEn: "Facilities", icon: Sparkles },
+  { id: 5, labelId: "Peraturan", labelEn: "Rules", icon: FileText },
+  { id: 6, labelId: "Data Rekening", labelEn: "Payout Bank", icon: CreditCard },
 ];
+
+const ROOM_SIZE_OPTIONS = [
+  { value: "3 x 3 meter", label: "3 x 3 meter" },
+  { value: "3 x 4 meter", label: "3 x 4 meter" },
+  { value: "4 x 4 meter", label: "4 x 4 meter" },
+  { value: "3 x 5 meter", label: "3 x 5 meter" },
+  { value: "4 x 5 meter", label: "4 x 5 meter" },
+  { value: "Ukuran Lainnya", label: "Ukuran Lainnya" },
+];
+
+const SPECIAL_DURATION_OPTIONS = [
+  { value: "3 bulan", label: "3 bulan" },
+  { value: "6 bulan", label: "6 bulan" },
+  { value: "1 tahun", label: "1 tahun" },
+  { value: "2 tahun", label: "2 tahun" },
+];
+
+const CURFEW_TIME_OPTIONS = [
+  { value: "21:00", label: "21:00 WIB" },
+  { value: "22:00", label: "22:00 WIB" },
+  { value: "23:00", label: "23:00 WIB" },
+  { value: "24:00", label: "24:00 WIB" },
+];
+
+const NEW_PROP_BANK_OPTIONS = [
+  { value: "BCA", label: "Bank Central Asia (BCA)" },
+  { value: "Mandiri", label: "Bank Mandiri" },
+  { value: "BRI", label: "Bank Rakyat Indonesia (BRI)" },
+  { value: "BNI", label: "Bank Negara Indonesia (BNI)" },
+  { value: "BSI", label: "Bank Syariah Indonesia (BSI)" },
+  { value: "CIMB Niaga", label: "CIMB Niaga" },
+  { value: "Permata", label: "Bank Permata" },
+  { value: "Bank Jago", label: "Bank Jago" },
+];
+
+interface GeoSearchFeature {
+  formatted?: string;
+  name?: string;
+  lat?: number;
+  lon?: number;
+  street?: string;
+  housenumber?: string;
+  line1?: string;
+  village?: string;
+  district?: string;
+  city?: string;
+  state?: string;
+  postcode?: string;
+}
 
 function ToggleSwitch({
   checked,
@@ -186,19 +218,6 @@ const FASILITAS_BERSAMA_TAMBAHAN = [
   { label: "Tempat Sampah Terpadu", icon: Trash2 },
 ];
 
-const PERATURAN_KOS_ITEMS = [
-  { label: "Akses 24 Jam", icon: Clock },
-  { label: "Jam Malam (Maksimal 22:00)", icon: Moon },
-  { label: "Khusus Mahasiswa/Karyawan", icon: GraduationCap },
-  { label: "Pasutri Boleh (Buku Nikah)", icon: Heart },
-  { label: "Tidak Boleh Bawa Anak", icon: Ban },
-  { label: "Hewan Peliharaan Boleh", icon: PawPrint },
-  { label: "Dilarang Hewan Peliharaan", icon: Ban },
-  { label: "Tamu Lawan Jenis Dilarang Masuk Kamar", icon: Ban },
-  { label: "Wajib KTP saat Check-in", icon: IdCard },
-  { label: "Denda Kerusakan / Piket", icon: AlertTriangle },
-];
-
 const ROOM_FACILITY_OPTIONS = [
   { key: "ac", label: "AC", icon: Wind },
   { key: "bathroom-in", label: "Kamar Mandi Dalam", icon: Bath },
@@ -219,9 +238,9 @@ export interface ExtraRoomTypeForm {
 }
 
 export default function NewPropertyPage() {
-  const router = useRouter();
   const locale = useLocale();
-  const { user, ready } = useSession();
+  const isEn = locale === "en";
+  const { user } = useSession();
 
   const [step, setStep] = useState(1);
   const [isPending, startTransition] = useTransition();
@@ -233,7 +252,7 @@ export default function NewPropertyPage() {
   // -------------------------------------------------------------
   const [namaKos, setNamaKos] = useState("");
   const [alamatSearch, setAlamatSearch] = useState("");
-  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [searchResults, setSearchResults] = useState<GeoSearchFeature[]>([]);
   const [isSearchingGeo, setIsSearchingGeo] = useState(false);
   const [isReverseGeocoding, setIsReverseGeocoding] = useState(false);
   const [showResults, setShowResults] = useState(false);
@@ -385,31 +404,9 @@ export default function NewPropertyPage() {
     "CCTV & Keamanan 24 Jam",
   ]);
 
-  // Peraturan Kos & Deskripsi
-  const [peraturanKos, setPeraturanKos] = useState<string[]>([
-    "Akses 24 Jam",
-    "Wajib KTP saat Check-in",
-    "Tamu Lawan Jenis Dilarang Masuk Kamar",
-  ]);
-
   const [deskripsiKos, setDeskripsiKos] = useState(
     "Kos nyaman, aman, dan tenang di lingkungan strategis dekat kampus dan pusat perbelanjaan. Bangunan bersih terawat dengan sirkulasi udara baik."
   );
-
-  // Accordion state for Step 4 (Fasilitas)
-  const [accordionOpen, setAccordionOpen] = useState<{
-    dasar: boolean;
-    lanjutan: boolean;
-    bersama: boolean;
-  }>({
-    dasar: true,
-    lanjutan: false,
-    bersama: false,
-  });
-
-  const toggleAccordion = (key: keyof typeof accordionOpen) => {
-    setAccordionOpen((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
 
   // Step 5: Peraturan Kos interactive states
   const [peraturanAccordionOpen, setPeraturanAccordionOpen] = useState(true);
@@ -453,8 +450,8 @@ export default function NewPropertyPage() {
     "Denda atas kerusakan fasilitas atau barang inventaris kos",
   ]);
 
-  // Sync / compile all detailed regulation states into peraturanKos array
-  useEffect(() => {
+  // Derive compiled regulations directly via useMemo (no cascading setState effect)
+  const peraturanKos = useMemo(() => {
     const compiled: string[] = [];
     if (kriteriaPenyewa && kriteriaPenyewa !== "Bisa untuk Semua") {
       compiled.push(kriteriaPenyewa);
@@ -488,8 +485,7 @@ export default function NewPropertyPage() {
       compiled.push("Tidak diperkenankan menerima tamu");
     }
     peraturanLainnya.forEach((r) => compiled.push(r));
-
-    setPeraturanKos(compiled);
+    return compiled;
   }, [
     kriteriaPenyewa,
     kapasitasMaksimal,
@@ -518,27 +514,34 @@ export default function NewPropertyPage() {
   const [isUsingSavedAccount, setIsUsingSavedAccount] = useState(false);
   const [samaDenganNamaAkun, setSamaDenganNamaAkun] = useState(true);
 
-  // Sync initial user name & check saved bank account
+  const didInitBankRef = useRef(false);
   useEffect(() => {
-    try {
-      const savedRaw = localStorage.getItem(SAVED_BANK_ACCOUNT_KEY);
-      if (savedRaw) {
-        const saved = JSON.parse(savedRaw);
-        if (saved?.accountNumber && !nomorRekening) {
-          if (saved.bank) setNamaBank(saved.bank);
-          setNomorRekening(saved.accountNumber);
-          if (saved.accountHolder) setNamaPemilikRekening(saved.accountHolder);
-          if (saved.ownerName) setNamaPemilik(saved.ownerName);
-          setIsUsingSavedAccount(true);
+    if (didInitBankRef.current) return;
+    didInitBankRef.current = true;
+    const ownerDefaultName = user?.name;
+    Promise.resolve().then(() => {
+      let hasAccount = false;
+      try {
+        const savedRaw = localStorage.getItem(SAVED_BANK_ACCOUNT_KEY);
+        if (savedRaw) {
+          const saved = JSON.parse(savedRaw);
+          if (saved?.accountNumber) {
+            hasAccount = true;
+            if (saved.bank) setNamaBank(saved.bank);
+            setNomorRekening((prev) => prev || saved.accountNumber);
+            if (saved.accountHolder) setNamaPemilikRekening((prev) => prev || saved.accountHolder);
+            if (saved.ownerName) setNamaPemilik((prev) => prev || saved.ownerName);
+            setIsUsingSavedAccount(true);
+          }
         }
-      }
-    } catch {}
+      } catch {}
 
-    if (user?.name) {
-      if (!namaPemilik) setNamaPemilik(user.name);
-      if (!namaPemilikRekening) setNamaPemilikRekening(user.name);
-    }
-  }, [user]);
+      if (ownerDefaultName && !hasAccount) {
+        setNamaPemilik((prev) => prev || ownerDefaultName);
+        setNamaPemilikRekening((prev) => prev || ownerDefaultName);
+      }
+    });
+  }, [user?.name]);
 
   const handleNamaPemilikChange = (val: string) => {
     setNamaPemilik(val);
@@ -561,7 +564,63 @@ export default function NewPropertyPage() {
   const [savedDraft, setSavedDraft] = useState<PropertyFormDraft | null>(null);
 
   const draftRef = useRef<PropertyFormDraft | null>(null);
-  draftRef.current = {
+  useEffect(() => {
+    draftRef.current = {
+      step,
+      namaKos,
+      alamatSearch,
+      lat,
+      lon,
+      detailLokasi,
+      kelurahan,
+      kecamatan,
+      kabupatenKota,
+      provinsi,
+      kodePos,
+      patokanAlamat,
+      tipeKamar,
+      gender,
+      ukuranKamar,
+      totalKamar,
+      kamarKosong,
+      hargaPerbulan,
+      tipeKamarFacilities,
+      extraRoomTypes,
+      enableHargaSpesial,
+      hargaSpesial,
+      durasiSpesial,
+      enableUangJaminan,
+      persenDp,
+      nominalJaminan,
+      enableBiayaTambahan,
+      biayaTambahanList,
+      photos,
+      fasilitasDasar,
+      fasilitasLanjutan,
+      fasilitasBersama,
+      peraturanKos,
+      kriteriaPenyewa,
+      kapasitasMaksimal,
+      bolehBawaAnak,
+      wajibKartuKeluarga,
+      bolehPasutri,
+      wajibBukuNikah,
+      wajibKtp,
+      bolehBawaHewan,
+      aksesJamMalam,
+      jamMalamText,
+      laranganPenyewa,
+      bolehTerimaTamu,
+      peraturanTamu,
+      peraturanLainnya,
+      deskripsiKos,
+      namaPemilik,
+      namaBank,
+      nomorRekening,
+      namaPemilikRekening,
+      savedAt: Date.now(),
+    };
+  }, [
     step,
     namaKos,
     alamatSearch,
@@ -614,8 +673,7 @@ export default function NewPropertyPage() {
     namaBank,
     nomorRekening,
     namaPemilikRekening,
-    savedAt: Date.now(),
-  };
+  ]);
 
   const applyDraft = (draft: PropertyFormDraft) => {
     if (draft.step) setStep(draft.step);
@@ -655,7 +713,6 @@ export default function NewPropertyPage() {
     if (draft.fasilitasDasar !== undefined) setFasilitasDasar(draft.fasilitasDasar);
     if (draft.fasilitasLanjutan !== undefined) setFasilitasLanjutan(draft.fasilitasLanjutan);
     if (draft.fasilitasBersama !== undefined) setFasilitasBersama(draft.fasilitasBersama);
-    if (draft.peraturanKos !== undefined) setPeraturanKos(draft.peraturanKos);
     if (draft.kriteriaPenyewa !== undefined) setKriteriaPenyewa(draft.kriteriaPenyewa);
     if (draft.kapasitasMaksimal !== undefined) setKapasitasMaksimal(draft.kapasitasMaksimal);
     if (draft.bolehBawaAnak !== undefined) setBolehBawaAnak(draft.bolehBawaAnak);
@@ -682,39 +739,40 @@ export default function NewPropertyPage() {
   // Decoupled: Hanya auto-restore jika URL memiliki param ?resume=draft.
   // Jika membuka "Tambah Kos" biasa, mulai selalu dari Langkah 1 dan tampilkan banner tawaran.
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
-      if (raw) {
-        const draft: PropertyFormDraft = JSON.parse(raw);
-        const hasMeaningfulData = Boolean(
-          (draft.namaKos && draft.namaKos.trim().length > 0) ||
-          (draft.detailLokasi && draft.detailLokasi.trim().length > 0) ||
-          (draft.step && draft.step > 1) ||
-          (draft.nomorRekening && draft.nomorRekening.trim().length > 0)
-        );
+    Promise.resolve().then(() => {
+      try {
+        const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+        if (raw) {
+          const draft: PropertyFormDraft = JSON.parse(raw);
+          const hasMeaningfulData = Boolean(
+            (draft.namaKos && draft.namaKos.trim().length > 0) ||
+            (draft.detailLokasi && draft.detailLokasi.trim().length > 0) ||
+            (draft.step && draft.step > 1) ||
+            (draft.nomorRekening && draft.nomorRekening.trim().length > 0)
+          );
 
-        if (hasMeaningfulData) {
-          setSavedDraft(draft);
-          const isResumeParam =
-            typeof window !== "undefined" &&
-            (new URLSearchParams(window.location.search).get("resume") === "draft" ||
-             new URLSearchParams(window.location.search).get("draft") === "true");
+          if (hasMeaningfulData) {
+            setSavedDraft(draft);
+            const isResumeParam =
+              typeof window !== "undefined" &&
+              (new URLSearchParams(window.location.search).get("resume") === "draft" ||
+               new URLSearchParams(window.location.search).get("draft") === "true");
 
-          if (isResumeParam) {
-            applyDraft(draft);
-            setShowDraftNotice(false);
-          } else {
-            // Fresh creation: Always start at Step 1, provide optional banner to restore
-            setStep(1);
-            setShowDraftNotice(true);
+            if (isResumeParam) {
+              applyDraft(draft);
+              setShowDraftNotice(false);
+            } else {
+              setStep(1);
+              setShowDraftNotice(true);
+            }
           }
         }
+      } catch (e) {
+        console.error("Gagal memuat draf properti:", e);
+      } finally {
+        setHasDraftLoaded(true);
       }
-    } catch (e) {
-      console.error("Gagal memuat draf properti:", e);
-    } finally {
-      setHasDraftLoaded(true);
-    }
+    });
   }, []);
 
   // 2. Fungsi simpan draf ke localStorage
@@ -887,16 +945,17 @@ export default function NewPropertyPage() {
     }
 
     if (!alamatSearch || alamatSearch.trim().length < 3) {
-      setSearchResults([]);
-      setIsSearchingGeo(false);
-      setShowResults(false);
-      return;
+      const clearTimer = setTimeout(() => {
+        setSearchResults([]);
+        setIsSearchingGeo(false);
+        setShowResults(false);
+      }, 0);
+      return () => clearTimeout(clearTimer);
     }
 
-    setIsSearchingGeo(true);
-    setShowResults(true);
-
     const timer = setTimeout(async () => {
+      setIsSearchingGeo(true);
+      setShowResults(true);
       try {
         const res = await fetch(
           `/api/geocode?text=${encodeURIComponent(alamatSearch.trim())}`
@@ -916,11 +975,11 @@ export default function NewPropertyPage() {
   }, [alamatSearch]);
 
   // Handle location selection
-  const handleSelectLocation = (item: any) => {
+  const handleSelectLocation = (item: GeoSearchFeature) => {
     isUserTypingRef.current = false;
     setShowResults(false);
     setIsSearchingGeo(false);
-    setAlamatSearch(item.formatted || item.name);
+    setAlamatSearch(item.formatted || item.name || "");
 
     if (item.lat && item.lon) {
       setLat(item.lat);
@@ -1146,7 +1205,7 @@ export default function NewPropertyPage() {
           facilities: finalFacilities.length > 0 ? finalFacilities : ["wifi", "bed"],
           roomTypes: allRoomTypes,
           images: Object.entries(photos)
-            .filter(([_, url]) => Boolean(url))
+            .filter(([, url]) => Boolean(url))
             .map(([key, url], idx) => ({
               url,
               storagePath: `defaults/${key}.jpg`,
@@ -1196,30 +1255,32 @@ export default function NewPropertyPage() {
     <DashboardShell role="owner">
       <div className="mx-auto max-w-4xl pb-20">
         {/* Header Title */}
-        <div className="mb-8 flex flex-col gap-2">
+        <header className="mb-8 flex flex-col gap-2">
           <div className="flex items-center gap-2">
             <Link
               href="/owner/properties"
-              className="inline-flex items-center gap-1 text-xs font-medium text-nk-text-muted hover:text-nk-text"
+              className="inline-flex items-center gap-1 text-xs font-medium text-nk-text-muted transition-colors hover:text-nk-text"
             >
-              <ChevronLeft className="size-3.5" />
-              Kembali ke Properti
+              <ChevronLeft className="size-3.5" aria-hidden="true" />
+              {isEn ? "Back to Properties" : "Kembali ke Properti"}
             </Link>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-nk-text sm:text-3xl">
-            Tambah Properti Kos Baru
+          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-nk-text sm:text-[28px]">
+            {isEn ? "Add New Kost Property" : "Tambah Properti Kos Baru"}
           </h1>
           <p className="text-sm text-nk-text-muted">
-            Lengkapi data kos Anda melalui 6 langkah mudah untuk mulai menerima calon penyewa.
+            {isEn
+              ? "Complete 6 simple steps to publish your kost and start receiving tenant bookings."
+              : "Lengkapi data kos Anda melalui 6 langkah mudah untuk mulai menerima calon penyewa."}
           </p>
-        </div>
+        </header>
 
         {/* Wizard Step Navigation with @shadcn-space/stepper-03 */}
         <div className="mb-8">
           <Stepper03
-            steps={STEPS.map((s) => ({
-              title: s.label,
-              icon: s.icon,
+            steps={STEPS.map((stepItem) => ({
+              title: isEn ? stepItem.labelEn : stepItem.labelId,
+              icon: stepItem.icon,
             }))}
             activeStep={step - 1}
             onStepChange={(idx) => {
@@ -1282,10 +1343,10 @@ export default function NewPropertyPage() {
         {/* STEP 1: DATA KOS */}
         {/* ========================================================= */}
         {step === 1 && (
-          <div className="space-y-8 rounded-xl border border-nk-border bg-nk-surface p-6 sm:p-8 shadow-sm">
+          <div className="space-y-8 rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 sm:p-8 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div>
               <h2 className="text-xl font-semibold tracking-tight text-nk-text">
-                1. Data Kos
+                {isEn ? "1. Property Identity & Location" : "1. Data Kos"}
               </h2>
               <p className="mt-1 text-sm text-nk-text-muted">
                 Tentukan nama dan lokasi persis kos agar calon penghuni dapat menemukan kos Anda dengan mudah.
@@ -1506,8 +1567,8 @@ export default function NewPropertyPage() {
                 onClick={() => setStep(2)}
                 className="inline-flex h-11 items-center gap-2 rounded-lg bg-nk-accent px-6 text-sm font-medium text-nk-text-inverse transition-all hover:opacity-90 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Lanjutkan ke Kamar Kos
-                <ChevronRight className="size-4" />
+                {isEn ? "Continue to Rooms & Pricing" : "Lanjutkan ke Kamar Kos"}
+                <ChevronRight className="size-4" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -1517,10 +1578,10 @@ export default function NewPropertyPage() {
         {/* STEP 2: KAMAR KOS */}
         {/* ========================================================= */}
         {step === 2 && (
-          <div className="space-y-8 rounded-xl border border-nk-border bg-nk-surface p-6 sm:p-8 shadow-sm">
+          <div className="space-y-8 rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 sm:p-8 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div>
               <h2 className="text-xl font-semibold tracking-tight text-nk-text">
-                2. Kamar Kos & Tarif Sewa
+                {isEn ? "2. Room Types & Monthly Rent" : "2. Kamar Kos & Tarif Sewa"}
               </h2>
               <p className="mt-1 text-sm text-nk-text-muted">
                 Atur jenis penyewa, kapasitas jumlah kamar, serta skema harga sewa bulanan.
@@ -1555,7 +1616,7 @@ export default function NewPropertyPage() {
                   <button
                     key={g.value}
                     type="button"
-                    onClick={() => setGender(g.value as any)}
+                    onClick={() => setGender(g.value as "MALE" | "FEMALE" | "MIXED")}
                     className={`h-11 rounded-lg border text-sm font-medium transition-all ${
                       gender === g.value
                         ? "border-nk-accent bg-nk-accent text-nk-text-inverse shadow-sm"
@@ -1573,18 +1634,22 @@ export default function NewPropertyPage() {
               <label className="text-sm font-medium text-nk-text">
                 Ukuran Kamar <span className="text-rose-500">*</span>
               </label>
-              <select
+              <Select
                 value={ukuranKamar}
-                onChange={(e) => setUkuranKamar(e.target.value)}
-                className="h-11 rounded-lg border border-nk-border bg-nk-surface px-4 text-sm text-nk-text focus:border-nk-accent focus:outline-none"
+                onValueChange={(v) => v && setUkuranKamar(v)}
+                items={ROOM_SIZE_OPTIONS}
               >
-                <option value="3 x 3 meter">3 x 3 meter</option>
-                <option value="3 x 4 meter">3 x 4 meter</option>
-                <option value="4 x 4 meter">4 x 4 meter</option>
-                <option value="3 x 5 meter">3 x 5 meter</option>
-                <option value="4 x 5 meter">4 x 5 meter</option>
-                <option value="Ukuran Lainnya">Ukuran Lainnya</option>
-              </select>
+                <SelectTrigger className="h-11 w-full bg-nk-surface">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ROOM_SIZE_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             {/* Total Kamar, Kamar Kosong & Auto Terisi */}
@@ -1760,20 +1825,24 @@ export default function NewPropertyPage() {
                         <label className="text-xs font-medium text-nk-text">
                           Ukuran Kamar
                         </label>
-                        <select
+                        <Select
                           value={extraRt.ukuranKamar}
-                          onChange={(e) =>
-                            updateExtraRoomType(extraRt.id, { ukuranKamar: e.target.value })
+                          onValueChange={(v) =>
+                            v && updateExtraRoomType(extraRt.id, { ukuranKamar: v })
                           }
-                          className="h-10 rounded-lg border border-nk-border bg-nk-surface px-3 text-xs text-nk-text focus:border-nk-accent focus:outline-none"
+                          items={ROOM_SIZE_OPTIONS}
                         >
-                          <option value="3 x 3 meter">3 x 3 meter</option>
-                          <option value="3 x 4 meter">3 x 4 meter</option>
-                          <option value="4 x 4 meter">4 x 4 meter</option>
-                          <option value="3 x 5 meter">3 x 5 meter</option>
-                          <option value="4 x 5 meter">4 x 5 meter</option>
-                          <option value="Ukuran Lainnya">Ukuran Lainnya</option>
-                        </select>
+                          <SelectTrigger className="h-10 w-full bg-nk-surface text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {ROOM_SIZE_OPTIONS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </div>
 
                       {/* Total Kamar */}
@@ -1942,16 +2011,22 @@ export default function NewPropertyPage() {
                         </div>
                         <div className="flex flex-col gap-1">
                           <span className="text-xs text-nk-text-muted">Minimal Durasi</span>
-                          <select
+                          <Select
                             value={durasiSpesial}
-                            onChange={(e) => setDurasiSpesial(e.target.value)}
-                            className="h-9 rounded-md border border-nk-border bg-nk-surface px-3 text-xs text-nk-text focus:outline-none"
+                            onValueChange={(v) => v && setDurasiSpesial(v)}
+                            items={SPECIAL_DURATION_OPTIONS}
                           >
-                            <option value="3 bulan">3 bulan</option>
-                            <option value="6 bulan">6 bulan</option>
-                            <option value="1 tahun">1 tahun</option>
-                            <option value="2 tahun">2 tahun</option>
-                          </select>
+                            <SelectTrigger className="h-9 w-full bg-nk-surface text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {SPECIAL_DURATION_OPTIONS.map((opt) => (
+                                <SelectItem key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </div>
                       </div>
                     </motion.div>
@@ -2138,10 +2213,10 @@ export default function NewPropertyPage() {
         {/* STEP 3: FOTO KOS */}
         {/* ========================================================= */}
         {step === 3 && (
-          <div className="space-y-8 rounded-xl border border-nk-border bg-nk-surface p-6 sm:p-8 shadow-sm">
+          <div className="space-y-8 rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 sm:p-8 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div>
               <h2 className="text-xl font-semibold tracking-tight text-nk-text">
-                3. Foto Properti Kos
+                {isEn ? "3. Property Photos" : "3. Foto Properti Kos"}
               </h2>
               <p className="mt-1 text-sm text-nk-text-muted">
                 Unggah foto properti kos yang jelas dan terang untuk menarik minat calon penyewa (minimal 1 foto kamar).
@@ -2247,10 +2322,10 @@ export default function NewPropertyPage() {
         {/* STEP 4: FASILITAS KOS */}
         {/* ========================================================= */}
         {step === 4 && (
-          <div className="space-y-8 rounded-xl border border-nk-border bg-nk-surface p-6 sm:p-8 shadow-sm">
+          <div className="space-y-8 rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 sm:p-8 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div>
               <h2 className="text-xl font-semibold tracking-tight text-nk-text">
-                4. Fasilitas Bersama Gedung
+                {isEn ? "4. Shared Facilities" : "4. Fasilitas Bersama Gedung"}
               </h2>
               <p className="mt-1 text-sm text-nk-text-muted">
                 Pilih fasilitas umum dan fasilitas bersama yang dapat digunakan oleh seluruh penghuni kos (Fasilitas kamar spesifik telah diatur di Langkah 2).
@@ -2369,10 +2444,10 @@ export default function NewPropertyPage() {
         {/* STEP 5: PERATURAN & DESKRIPSI KOS */}
         {/* ========================================================= */}
         {step === 5 && (
-          <div className="space-y-8 rounded-xl border border-nk-border bg-nk-surface p-6 sm:p-8 shadow-sm">
+          <div className="space-y-8 rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 sm:p-8 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div>
               <h2 className="text-xl font-semibold tracking-tight text-nk-text">
-                5. Peraturan & Deskripsi Kos
+                {isEn ? "5. House Rules & Description" : "5. Peraturan & Deskripsi Kos"}
               </h2>
               <p className="mt-1 text-sm text-nk-text-muted">
                 Atur kriteria calon penyewa, tata tertib kos, dan tuliskan deskripsi lengkap mengenai kos Anda.
@@ -2722,18 +2797,22 @@ export default function NewPropertyPage() {
                                             <label className="text-xs text-nk-text font-medium whitespace-nowrap">
                                               Pukul Gerbang Ditutup:
                                             </label>
-                                            <select
+                                            <Select
                                               value={jamMalamText}
-                                              onChange={(e) =>
-                                                setJamMalamText(e.target.value)
-                                              }
-                                              className="h-9 rounded-md border border-nk-border bg-nk-surface px-3 text-xs text-nk-text focus:border-nk-accent focus:outline-none"
+                                              onValueChange={(v) => v && setJamMalamText(v)}
+                                              items={CURFEW_TIME_OPTIONS}
                                             >
-                                              <option value="21:00">21:00 WIB</option>
-                                              <option value="22:00">22:00 WIB</option>
-                                              <option value="23:00">23:00 WIB</option>
-                                              <option value="24:00">24:00 WIB</option>
-                                            </select>
+                                              <SelectTrigger className="h-9 w-36 bg-nk-surface text-xs">
+                                                <SelectValue />
+                                              </SelectTrigger>
+                                              <SelectContent>
+                                                {CURFEW_TIME_OPTIONS.map((opt) => (
+                                                  <SelectItem key={opt.value} value={opt.value}>
+                                                    {opt.label}
+                                                  </SelectItem>
+                                                ))}
+                                              </SelectContent>
+                                            </Select>
                                           </div>
                                         </motion.div>
                                       )}
@@ -3051,11 +3130,11 @@ export default function NewPropertyPage() {
         {/* STEP 6: DATA REKENING & FINISH */}
         {/* ========================================================= */}
         {step === 6 && (
-          <div className="space-y-8 rounded-xl border border-nk-border bg-nk-surface p-6 sm:p-8 shadow-sm">
+          <div className="space-y-8 rounded-xl border border-[#E5E4DE] bg-nk-surface p-6 sm:p-8 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
             <div>
               <div className="flex items-center justify-between">
                 <h2 className="text-xl font-semibold tracking-tight text-nk-text">
-                  6. Lengkapi Data Diri & Rekening Anda
+                  {isEn ? "6. Payout Bank Account & Verification" : "6. Lengkapi Data Diri & Rekening Anda"}
                 </h2>
                 {isUsingSavedAccount && (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-medium text-emerald-800">
@@ -3122,23 +3201,26 @@ export default function NewPropertyPage() {
                 <span className="text-sm font-medium text-nk-text">
                   Pilihan Bank <span className="text-rose-500">*</span>
                 </span>
-                <select
+                <Select
                   value={namaBank}
-                  onChange={(e) => {
-                    setNamaBank(e.target.value);
+                  onValueChange={(v) => {
+                    if (!v) return;
+                    setNamaBank(v);
                     setIsUsingSavedAccount(false);
                   }}
-                  className="h-11 rounded-lg border border-nk-border bg-nk-surface px-4 text-sm text-nk-text focus:border-nk-accent focus:outline-none"
+                  items={NEW_PROP_BANK_OPTIONS}
                 >
-                  <option value="BCA">Bank Central Asia (BCA)</option>
-                  <option value="Mandiri">Bank Mandiri</option>
-                  <option value="BRI">Bank Rakyat Indonesia (BRI)</option>
-                  <option value="BNI">Bank Negara Indonesia (BNI)</option>
-                  <option value="BSI">Bank Syariah Indonesia (BSI)</option>
-                  <option value="CIMB Niaga">CIMB Niaga</option>
-                  <option value="Permata">Bank Permata</option>
-                  <option value="Bank Jago">Bank Jago</option>
-                </select>
+                  <SelectTrigger className="h-11 w-full bg-nk-surface">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {NEW_PROP_BANK_OPTIONS.map((b) => (
+                      <SelectItem key={b.value} value={b.value}>
+                        {b.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </label>
 
               {/* Nomor Rekening Bank */}
@@ -3330,14 +3412,16 @@ export default function NewPropertyPage() {
         <Dialog open={showSuccessModal} onOpenChange={setShowSuccessModal}>
           <DialogContent className="sm:max-w-md p-6 text-center">
             <DialogHeader className="flex flex-col items-center">
-              <div className="mb-4 flex size-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
-                <CheckCircle2 className="size-10 stroke-[2]" />
+              <div className="mb-4 flex size-14 items-center justify-center rounded-xl border border-[#BFDCC5] bg-[#E9F4EC] text-[#2F6B3C]">
+                <CheckCircle2 className="size-7 stroke-[2]" aria-hidden="true" />
               </div>
-              <DialogTitle className="text-2xl font-bold tracking-tight text-nk-text">
-                Kos Telah Ditambahkan!
+              <DialogTitle className="text-2xl font-semibold tracking-tight text-nk-text">
+                {isEn ? "Property Submitted!" : "Kos Telah Ditambahkan!"}
               </DialogTitle>
               <DialogDescription className="mt-2 text-sm leading-relaxed text-nk-text-muted">
-                Iklan kos Anda berhasil dibuat dan kini dalam antrean verifikasi oleh tim Admin NgeKos (estimasi 1x24 jam). Anda dapat memantau status properti melalui dashboard.
+                {isEn
+                  ? "Your kost listing is now in the NgeKos Admin verification queue (estimated 24 hours). You can monitor its status from your dashboard."
+                  : "Iklan kos Anda berhasil dibuat dan kini dalam antrean verifikasi oleh tim Admin NgeKos (estimasi 1x24 jam). Anda dapat memantau status properti melalui dashboard."}
               </DialogDescription>
             </DialogHeader>
 
@@ -3346,13 +3430,13 @@ export default function NewPropertyPage() {
                 href="/owner/properties"
                 className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-nk-accent px-6 text-sm font-medium text-nk-text-inverse transition-all hover:opacity-90 active:scale-[0.99]"
               >
-                Lihat Daftar Properti Saya
+                {isEn ? "View My Properties" : "Lihat Daftar Properti Saya"}
               </Link>
               <Link
                 href="/owner"
                 className="inline-flex h-11 w-full items-center justify-center rounded-lg border border-nk-border bg-nk-surface px-6 text-sm font-medium text-nk-text hover:bg-nk-warm transition-colors"
               >
-                Buka Dashboard Pemilik
+                {isEn ? "Open Owner Dashboard" : "Buka Dashboard Pemilik"}
               </Link>
             </div>
           </DialogContent>

@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useLocale } from "next-intl";
+import { Image as ImageIcon, Loader2, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/hooks/use-toast";
 
 interface PropertyImage {
@@ -25,6 +28,9 @@ export default function PropertyPhotoManager({
   propertyId: initialPropertyId,
   initialImages = [],
 }: PropertyPhotoManagerProps) {
+  const locale = useLocale();
+  const isEn = locale === "en";
+
   const [propertyId, setPropertyId] = useState<string | null>(initialPropertyId ?? null);
   const [images, setImages] = useState<PropertyImage[]>(initialImages);
   const [loading, setLoading] = useState(!initialPropertyId);
@@ -34,58 +40,61 @@ export default function PropertyPhotoManager({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Fetch property details to get ID & latest photos if needed
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
-    async function loadProperty() {
-      try {
-        const res = await fetch(`/api/properties/${slug}`);
-        if (!res.ok) return;
-        const json = await res.json();
-        if (json.data && !cancelled) {
+    fetch(`/api/properties/${slug}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (json?.data) {
           setPropertyId(json.data.id);
           if (Array.isArray(json.data.images)) {
             setImages(json.data.images);
           }
         }
-      } catch {
-        // silent fallback
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
 
-    loadProperty();
-
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [slug]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Reset input so re-selecting same file triggers onChange
     e.target.value = "";
 
-    // Validate size (max 5MB)
     const MAX_SIZE = 5 * 1024 * 1024;
     if (file.size > MAX_SIZE) {
-      setError("Ukuran gambar terlalu besar (maksimal 5 MB).");
+      setError(
+        isEn
+          ? "Image size is too large (maximum 5 MB)."
+          : "Ukuran gambar terlalu besar (maksimal 5 MB)."
+      );
       return;
     }
 
-    // Validate type
     const validTypes = ["image/jpeg", "image/png", "image/webp"];
     if (!validTypes.includes(file.type)) {
-      setError("Format file tidak didukung. Harap gunakan JPEG, PNG, atau WebP.");
+      setError(
+        isEn
+          ? "Unsupported file format. Please use JPEG, PNG, or WebP."
+          : "Format file tidak didukung. Harap gunakan JPEG, PNG, atau WebP."
+      );
       return;
     }
 
     if (!propertyId) {
-      setError("ID properti belum tersedia. Silakan muat ulang halaman.");
+      setError(
+        isEn
+          ? "Property ID is not available yet. Please refresh the page."
+          : "ID properti belum tersedia. Silakan muat ulang halaman."
+      );
       return;
     }
 
@@ -110,19 +119,25 @@ export default function PropertyPhotoManager({
         const msg =
           json?.error?.message ||
           json?.message ||
-          "Gagal mengunggah foto. Pastikan format JPEG, PNG, atau WebP (maks. 5MB).";
+          (isEn
+            ? "Failed to upload photo. Use JPEG, PNG, or WebP (max 5 MB)."
+            : "Gagal mengunggah foto. Pastikan format JPEG, PNG, atau WebP (maks. 5MB).");
         setError(msg);
         toast.error(msg);
-        setUploading(false);
         return;
       }
 
       if (json?.data) {
         setImages((prev) => [...prev, json.data]);
-        toast.success("Foto properti berhasil diunggah.");
+        toast.success(isEn ? "Property photo uploaded." : "Foto properti berhasil diunggah.");
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Terjadi kegagalan saat mengunggah foto.";
+      const msg =
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? "Failed to upload photo."
+            : "Terjadi kegagalan saat mengunggah foto.";
       setError(msg);
       toast.error(msg);
     } finally {
@@ -131,7 +146,12 @@ export default function PropertyPhotoManager({
   };
 
   const handleDelete = async (imageId: string) => {
-    if (!confirm("Apakah Anda yakin ingin menghapus foto ini?")) return;
+    const confirmed = confirm(
+      isEn
+        ? "Are you sure you want to delete this photo?"
+        : "Apakah Anda yakin ingin menghapus foto ini?"
+    );
+    if (!confirmed) return;
 
     setDeletingId(imageId);
     setError(null);
@@ -143,17 +163,24 @@ export default function PropertyPhotoManager({
 
       if (!res.ok && res.status !== 204) {
         const json = await res.json().catch(() => null);
-        const msg = json?.error?.message || json?.message || "Gagal menghapus foto.";
+        const msg =
+          json?.error?.message ||
+          json?.message ||
+          (isEn ? "Failed to delete photo." : "Gagal menghapus foto.");
         setError(msg);
         toast.error(msg);
-        setDeletingId(null);
         return;
       }
 
       setImages((prev) => prev.filter((img) => img.id !== imageId));
-      toast.success("Foto properti berhasil dihapus.");
+      toast.success(isEn ? "Photo deleted." : "Foto properti berhasil dihapus.");
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Terjadi kesalahan saat menghapus foto.";
+      const msg =
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? "Error deleting photo."
+            : "Terjadi kesalahan saat menghapus foto.";
       setError(msg);
       toast.error(msg);
     } finally {
@@ -165,17 +192,21 @@ export default function PropertyPhotoManager({
     <div className="space-y-6">
       {error && (
         <Alert variant="destructive">
-          <AlertTitle>Peringatan</AlertTitle>
+          <AlertTitle>{isEn ? "Warning" : "Peringatan"}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
 
       {/* Header action / upload banner */}
-      <div className="flex flex-col items-start justify-between gap-4 rounded-lg border border-nk-border bg-nk-surface p-5 sm:flex-row sm:items-center">
+      <div className="flex flex-col items-start justify-between gap-4 rounded-xl border border-[#E5E4DE] bg-nk-surface p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)] sm:flex-row sm:items-center">
         <div>
-          <h2 className="text-base font-medium text-nk-text">Galeri Foto Properti</h2>
+          <h2 className="text-base font-semibold text-nk-text">
+            {isEn ? "Property Photo Gallery" : "Galeri Foto Properti"}
+          </h2>
           <p className="mt-0.5 text-xs text-nk-text-muted">
-            Format yang didukung: JPEG, PNG, WebP (maksimal 5 MB per foto).
+            {isEn
+              ? "Supported formats: JPEG, PNG, WebP (maximum 5 MB per photo)."
+              : "Format yang didukung: JPEG, PNG, WebP (maksimal 5 MB per foto)."}
           </p>
         </div>
 
@@ -190,26 +221,19 @@ export default function PropertyPhotoManager({
           />
           <Button
             type="button"
+            variant="primary"
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading || loading}
-            className="gap-2"
           >
             {uploading ? (
               <>
-                <svg className="size-4 animate-spin text-nk-text-inverse" viewBox="0 0 24 24" fill="none">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                </svg>
-                <span>Mengunggah...</span>
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                <span>{isEn ? "Uploading..." : "Mengunggah..."}</span>
               </>
             ) : (
               <>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="17 8 12 3 7 8" />
-                  <line x1="12" y1="3" x2="12" y2="15" />
-                </svg>
-                <span>Upload Foto Baru</span>
+                <Upload className="size-4" aria-hidden="true" />
+                <span>{isEn ? "Upload New Photo" : "Upload Foto Baru"}</span>
               </>
             )}
           </Button>
@@ -217,68 +241,63 @@ export default function PropertyPhotoManager({
       </div>
 
       {/* Grid of uploaded photos */}
-      {images.length > 0 ? (
+      {loading ? (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+          {[1, 2, 3, 4].map((idx) => (
+            <Skeleton key={idx} className="aspect-[4/3] w-full rounded-xl" />
+          ))}
+        </div>
+      ) : images.length > 0 ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
           {images.map((img) => (
             <div
               key={img.id}
-              className="group relative overflow-hidden rounded-lg border border-nk-border bg-nk-surface"
+              className="group relative overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
             >
               <img
                 src={img.url}
-                alt={img.altText || "Foto kost"}
+                alt={img.altText || (isEn ? "Property photo" : "Foto kost")}
                 className="aspect-[4/3] w-full object-cover transition-transform duration-200 group-hover:scale-105"
                 loading="lazy"
               />
 
-              {/* Cover badge */}
               {img.isCover && (
                 <div className="absolute left-2 top-2">
                   <Badge variant="secondary" className="bg-nk-accent text-nk-text-inverse text-[10px] font-semibold">
-                    Foto Utama
+                    {isEn ? "Cover Photo" : "Foto Utama"}
                   </Badge>
                 </div>
               )}
 
-              {/* Action delete overlay */}
-              <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+              {/* Action delete overlay — accessible on hover and keyboard focus-within */}
+              <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                 <Button
                   type="button"
-                  variant="destructive"
+                  variant="outline"
                   size="sm"
                   onClick={() => handleDelete(img.id)}
                   disabled={deletingId === img.id}
-                  className="gap-1.5"
+                  className="border-[#EBC4C0] bg-nk-surface text-[#9C3B32] hover:bg-[#FAEAE8]"
                 >
-                  {deletingId === img.id ? (
-                    <span>Menghapus...</span>
-                  ) : (
-                    <>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <polyline points="3 6 5 6 21 6" />
-                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                      </svg>
-                      <span>Hapus</span>
-                    </>
-                  )}
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  <span>{deletingId === img.id ? (isEn ? "Deleting..." : "Menghapus...") : (isEn ? "Delete" : "Hapus")}</span>
                 </Button>
               </div>
             </div>
           ))}
         </div>
       ) : (
-        /* Empty state */
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-nk-border px-6 py-16 text-center">
-          <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-nk-warm text-nk-accent">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-              <circle cx="9" cy="9" r="2" />
-              <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-            </svg>
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-nk-border bg-nk-surface/60 px-6 py-16 text-center">
+          <div className="mb-3 flex size-12 items-center justify-center rounded-xl border border-[#F3DFD7] bg-[#FDF8F6] text-nk-accent">
+            <ImageIcon className="size-6" aria-hidden="true" />
           </div>
-          <h3 className="text-sm font-medium text-nk-text">Belum ada foto yang diunggah</h3>
+          <h3 className="text-sm font-semibold text-nk-text">
+            {isEn ? "No photos uploaded yet" : "Belum ada foto yang diunggah"}
+          </h3>
           <p className="mt-1 max-w-sm text-xs text-nk-text-muted">
-            Kost dengan foto lengkap memiliki kemungkinan disewa 3x lebih tinggi.
+            {isEn
+              ? "Listings with complete room and building photos attract up to 3x more bookings."
+              : "Kost dengan foto lengkap memiliki kemungkinan disewa 3x lebih tinggi."}
           </p>
           <Button
             type="button"
@@ -286,9 +305,9 @@ export default function PropertyPhotoManager({
             size="sm"
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading || loading}
-            className="mt-4 gap-2"
+            className="mt-4"
           >
-            Pilih Foto dari Komputer
+            {isEn ? "Choose Photo from Device" : "Pilih Foto dari Komputer"}
           </Button>
         </div>
       )}

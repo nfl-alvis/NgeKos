@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useEffect, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
 import {
   Bell,
   Building2,
@@ -83,25 +83,55 @@ import { useSession } from "@/components/SessionProvider";
 import type { NotificationItem } from "@/lib/data/types";
 import { cn } from "@/lib/utils";
 
-function formatNotifTime(iso?: string) {
+function formatNotifTime(iso: string | undefined, isEn: boolean) {
   if (!iso) return "";
   try {
     const d = new Date(iso);
     if (isNaN(d.getTime())) return "";
     const diffMs = Date.now() - d.getTime();
     const diffSec = Math.floor(diffMs / 1000);
-    if (diffSec < 60) return "Baru saja";
+    if (diffSec < 60) return isEn ? "Just now" : "Baru saja";
     const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin}m lalu`;
+    if (diffMin < 60) return isEn ? `${diffMin}m ago` : `${diffMin}m lalu`;
     const diffHour = Math.floor(diffMin / 60);
-    if (diffHour < 24) return `${diffHour}j lalu`;
+    if (diffHour < 24) return isEn ? `${diffHour}h ago` : `${diffHour}j lalu`;
     const diffDays = Math.floor(diffHour / 24);
-    if (diffDays === 1) return "Kemarin";
-    if (diffDays < 7) return `${diffDays}h lalu`;
-    return d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+    if (diffDays === 1) return isEn ? "Yesterday" : "Kemarin";
+    if (diffDays < 7) return isEn ? `${diffDays}d ago` : `${diffDays}h lalu`;
+    return d.toLocaleDateString(isEn ? "en-GB" : "id-ID", { day: "numeric", month: "short" });
   } catch {
     return "";
   }
+}
+
+interface RawNotificationDto {
+  id: string;
+  type?: string;
+  title: string;
+  body: string;
+  linkUrl?: string;
+  read?: boolean;
+  at?: string;
+  createdAt?: string;
+}
+
+async function requestNotifications(
+  role: "owner" | "admin" | "tenant" | "user",
+  signal?: AbortSignal
+): Promise<NotificationItem[] | null> {
+  const res = await fetch("/api/notifications", { signal });
+  if (!res.ok) return null;
+  const json = await res.json();
+  if (!Array.isArray(json?.data)) return null;
+  return (json.data as RawNotificationDto[]).map((n) => ({
+    id: n.id,
+    type: (n.type || "booking") as NotificationItem["type"],
+    title: n.title,
+    body: n.body,
+    linkUrl: n.linkUrl || (role === "admin" ? "/admin" : role === "user" ? "/dashboard" : "/owner"),
+    read: Boolean(n.read),
+    at: n.at || n.createdAt || new Date().toISOString(),
+  }));
 }
 
 type Item = { href: string; label: string; icon: React.ComponentType };
@@ -218,6 +248,8 @@ export default function DashboardShell({
           : "tenant.nav"
   );
   const navT = useTranslations("nav");
+  const locale = useLocale();
+  const isEn = locale === "en";
   const pathname = usePathname();
   const router = useRouter();
   const { user, logout } = useSession();
@@ -251,42 +283,33 @@ export default function DashboardShell({
   const userName =
     user?.name ??
     (role === "owner"
-      ? "Pemilik Kos"
+      ? (isEn ? "Property Owner" : "Pemilik Kos")
       : role === "admin"
         ? "Admin"
-        : "Pengguna");
+        : (isEn ? "User" : "Pengguna"));
   const initial = userName.trim().charAt(0).toUpperCase();
 
   const [notifs, setNotifs] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState<number>(0);
 
-  const fetchNotifs = useCallback(async () => {
-    try {
-      const res = await fetch("/api/notifications");
-      if (res.ok) {
-        const json = await res.json();
-        if (Array.isArray(json?.data)) {
-          const mapped: NotificationItem[] = json.data.map((n: any) => ({
-            id: n.id,
-            type: n.type || "system",
-            title: n.title,
-            body: n.body,
-            linkUrl: n.linkUrl || (role === "admin" ? "/admin" : role === "user" ? "/dashboard" : "/owner"),
-            read: Boolean(n.read),
-            at: n.at || n.createdAt || new Date().toISOString(),
-          }));
+  useEffect(() => {
+    const controller = new AbortController();
+    const sync = () => {
+      requestNotifications(role, controller.signal)
+        .then((mapped) => {
+          if (!mapped) return;
           setNotifs(mapped);
           setUnreadCount(mapped.filter((m) => !m.read).length);
-        }
-      }
-    } catch {}
+        })
+        .catch(() => {});
+    };
+    sync();
+    const interval = setInterval(sync, 15000);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
   }, [role]);
-
-  useEffect(() => {
-    fetchNotifs();
-    const interval = setInterval(fetchNotifs, 15000);
-    return () => clearInterval(interval);
-  }, [fetchNotifs]);
 
   const handleMarkAllRead = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -402,7 +425,7 @@ export default function DashboardShell({
         <SidebarRail />
       </Sidebar>
 
-      <SidebarInset>
+      <SidebarInset className="min-w-0">
         {/* header ala shadcn-admin: trigger + breadcrumb + switcher + avatar menu */}
         <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 rounded-t-xl border-b border-nk-border bg-nk-bg/80 px-4 backdrop-blur-md">
           <SidebarTrigger className="-ml-1" />
@@ -448,7 +471,7 @@ export default function DashboardShell({
                     <span className="font-semibold text-sm text-nk-text">{navT("notifications")}</span>
                     {unreadCount > 0 && (
                       <span className="rounded-full bg-nk-accent/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-nk-accent">
-                        {unreadCount} baru
+                        {isEn ? `${unreadCount} new` : `${unreadCount} baru`}
                       </span>
                     )}
                   </div>
@@ -458,14 +481,14 @@ export default function DashboardShell({
                       onClick={handleMarkAllRead}
                       className="text-xs font-medium text-nk-accent hover:underline cursor-pointer"
                     >
-                      Tandai semua dibaca
+                      {isEn ? "Mark all read" : "Tandai semua dibaca"}
                     </button>
                   )}
                 </DropdownMenuLabel>
                 <div className="max-h-80 overflow-y-auto divide-y divide-nk-border">
                   {notifs.length === 0 ? (
                     <div className="p-8 text-center text-xs text-nk-text-muted">
-                      Tidak ada notifikasi saat ini
+                      {isEn ? "No notifications yet" : "Tidak ada notifikasi saat ini"}
                     </div>
                   ) : (
                     notifs.slice(0, 8).map((n) => {
@@ -498,7 +521,7 @@ export default function DashboardShell({
                                 <span
                                   className={cn(
                                     "size-2 shrink-0 rounded-full",
-                                    n.read ? "bg-nk-border" : "bg-[#2F6B3C]"
+                                    n.read ? "bg-nk-border" : "bg-nk-accent"
                                   )}
                                 />
                                 <span
@@ -510,8 +533,8 @@ export default function DashboardShell({
                                   {n.title}
                                 </span>
                               </span>
-                              <span className="shrink-0 text-[10px] text-nk-text-muted">
-                                {formatNotifTime(n.at)}
+                              <span className="shrink-0 text-[10px] tabular-nums text-nk-text-muted">
+                                {formatNotifTime(n.at, isEn)}
                               </span>
                             </div>
                             <span className="line-clamp-2 pl-4 text-[11px] leading-relaxed text-nk-text-muted">
@@ -537,7 +560,7 @@ export default function DashboardShell({
                     }
                     className="block w-full py-2.5 text-center text-xs font-medium text-nk-accent hover:underline"
                   >
-                    Lihat Semua Notifikasi
+                    {isEn ? "View All Notifications" : "Lihat Semua Notifikasi"}
                   </Link>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -569,7 +592,7 @@ export default function DashboardShell({
                   <>
                     <button
                       type="button"
-                      aria-label="Tutup menu"
+                      aria-label={isEn ? "Close menu" : "Tutup menu"}
                       onClick={() => setMenuOpen(false)}
                       className="fixed inset-0 z-40 cursor-default"
                     />
@@ -608,7 +631,7 @@ export default function DashboardShell({
           </div>
         </header>
 
-        <div className="mx-auto w-full max-w-7xl flex-1 px-6 py-8 lg:px-10">
+        <div className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-10">
           {children}
         </div>
       </SidebarInset>
