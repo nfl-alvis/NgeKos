@@ -396,5 +396,39 @@ describe("wallet-service: pure domain policies and helpers", () => {
         data: { balance: { increment: 300000 } },
       });
     });
+
+    it("uses supplied outer tx client without opening nested transaction", async () => {
+      const outerTx = {
+        wallet: {
+          findUnique: vi.fn().mockResolvedValueOnce(null),
+          create: vi.fn().mockResolvedValueOnce({ id: "w-new" }),
+          update: vi.fn().mockResolvedValueOnce({ id: "w-new" }),
+        },
+        walletTransaction: {
+          create: vi.fn().mockResolvedValueOnce({ id: "tx-outer" }),
+        },
+      };
+
+      const created = await creditWallet({
+        profileId: "p-tenant-new",
+        amount: 7700000,
+        type: "RENT_REFUND",
+        description: "Prorata termination refund",
+        referenceId: "b-1",
+        tx: outerTx as unknown as Parameters<typeof creditWallet>[0]["tx"],
+      });
+
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+      expect(outerTx.wallet.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ profileId: "p-tenant-new" }),
+        })
+      );
+      expect(outerTx.wallet.update).toHaveBeenCalledWith({
+        where: { id: "w-new" },
+        data: { balance: { increment: 7700000 } },
+      });
+      expect(created).toEqual({ id: "tx-outer" });
+    });
   });
 });

@@ -431,8 +431,40 @@ export async function processPayout(params: {
   });
 }
 
+async function applyWalletCredit(
+  tx: Prisma.TransactionClient,
+  walletId: string,
+  params: {
+    amount: number;
+    type: WalletTransactionType;
+    description: string;
+    referenceId?: string;
+  }
+) {
+  await tx.wallet.update({
+    where: { id: walletId },
+    data: {
+      balance: { increment: params.amount },
+    },
+  });
+
+  return tx.walletTransaction.create({
+    data: {
+      walletId,
+      amount: params.amount,
+      type: params.type,
+      status: "COMPLETED",
+      referenceId: params.referenceId,
+      description: params.description,
+      releasedAt: new Date(),
+    },
+  });
+}
+
 /**
  * Credits a wallet with funds (e.g. for rent refund, deposit refund, damage compensation).
+ * When an outer transaction client (`tx`) is supplied, crediting participates atomically
+ * without opening a nested transaction or extra escrow queries.
  */
 export async function creditWallet(params: {
   profileId: string;
@@ -440,27 +472,31 @@ export async function creditWallet(params: {
   type: WalletTransactionType;
   description: string;
   referenceId?: string;
+  tx?: Prisma.TransactionClient;
 }) {
+  if (params.tx) {
+    let wallet = await params.tx.wallet.findUnique({
+      where: { profileId: params.profileId },
+      select: { id: true },
+    });
+
+    if (!wallet) {
+      wallet = await params.tx.wallet.create({
+        data: {
+          profileId: params.profileId,
+          balance: 0,
+          heldBalance: 0,
+        },
+        select: { id: true },
+      });
+    }
+
+    return applyWalletCredit(params.tx, wallet.id, params);
+  }
+
   const wallet = await getOrCreateWallet(params.profileId);
 
-  return prisma.$transaction(async (tx) => {
-    await tx.wallet.update({
-      where: { id: wallet.id },
-      data: {
-        balance: { increment: params.amount },
-      },
-    });
-
-    return tx.walletTransaction.create({
-      data: {
-        walletId: wallet.id,
-        amount: params.amount,
-        type: params.type,
-        status: "COMPLETED",
-        referenceId: params.referenceId,
-        description: params.description,
-        releasedAt: new Date(),
-      },
-    });
-  });
+  return prisma.$transaction(async (tx) =>
+    applyWalletCredit(tx, wallet.id, params)
+  );
 }

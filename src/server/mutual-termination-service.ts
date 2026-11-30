@@ -11,6 +11,9 @@ import { creditWallet } from "@/server/wallet-service";
 import { isTelegramConfigured, sendTelegramMessage } from "@/server/telegram-service";
 import type { Profile } from "@prisma/client";
 
+// Remote PostgreSQL poolers routinely exceed Prisma's 5s interactive default across multi-table writes.
+const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
+
 export interface RequestTerminationInput {
   bookingId: string;
   profile: Profile;
@@ -136,7 +139,7 @@ export async function requestTermination(input: RequestTerminationInput) {
     });
 
     return nextBooking;
-  });
+  }, TX_OPTIONS);
 
   if (requestedBy === "TENANT" && isTelegramConfigured()) {
     try {
@@ -171,6 +174,7 @@ export async function confirmTermination(input: ConfirmTerminationInput) {
     include: {
       property: true,
       roomUnit: true,
+      agreement: true,
     },
   });
 
@@ -217,29 +221,11 @@ export async function confirmTermination(input: ConfirmTerminationInput) {
 
   return prisma.$transaction(async (tx) => {
     if (input.action === "APPROVE") {
-      // 1. Credit refund to Tenant Wallet
       const refundAmount = Number(booking.terminationRefundAmount || 0);
-      if (refundAmount > 0) {
-        await creditWallet({
-          profileId: booking.applicantId,
-          amount: refundAmount,
-          type: "RENT_REFUND",
-          description: `Pengembalian dana (refund prorata sewa & deposit) berhenti sewa kos ${booking.property.name} (#${booking.code})`,
-          referenceId: booking.id,
-        });
-      }
 
-      // 2. Mark RoomUnit as AVAILABLE
-      if (booking.roomUnitId) {
-        await tx.roomUnit.update({
-          where: { id: booking.roomUnitId },
-          data: { status: "AVAILABLE" },
-        });
-      }
-
-      // 3. Update booking status
+      // 1. Transition booking first with terminationStatus guard so concurrent approvals cannot double-credit
       const updated = await tx.booking.update({
-        where: { id: booking.id },
+        where: { id: booking.id, terminationStatus: "REQUESTED" },
         data: {
           status: "COMPLETED",
           terminationStatus: "APPROVED",
@@ -254,6 +240,50 @@ export async function confirmTermination(input: ConfirmTerminationInput) {
         },
         include: { property: true, roomUnit: true },
       });
+
+      // 2. Credit refund to Tenant Wallet inside the same transaction (skip if already credited on an earlier retry)
+      if (refundAmount > 0) {
+        const existingRefund = tx.walletTransaction?.findFirst
+          ? await tx.walletTransaction.findFirst({
+              where: {
+                referenceId: booking.id,
+                type: "RENT_REFUND",
+                status: "COMPLETED",
+              },
+              select: { id: true },
+            })
+          : null;
+
+        if (!existingRefund) {
+          await creditWallet({
+            profileId: booking.applicantId,
+            amount: refundAmount,
+            type: "RENT_REFUND",
+            description: `Pengembalian dana (refund prorata sewa & deposit) berhenti sewa kos ${booking.property.name} (#${booking.code})`,
+            referenceId: booking.id,
+            tx,
+          });
+        }
+      }
+
+      // 3. Mark RoomUnit as AVAILABLE
+      if (booking.roomUnitId) {
+        await tx.roomUnit.update({
+          where: { id: booking.roomUnitId },
+          data: { status: "AVAILABLE" },
+        });
+      }
+
+      // 4. Mark associated RentalAgreement as TERMINATED when present
+      if (booking.agreement && tx.rentalAgreement?.update) {
+        await tx.rentalAgreement.update({
+          where: { id: booking.agreement.id },
+          data: {
+            status: "TERMINATED",
+            terminatedAt: now,
+          },
+        });
+      }
 
       try {
         const formattedRefund = `Rp ${refundAmount.toLocaleString("id-ID")}`;
@@ -286,7 +316,7 @@ export async function confirmTermination(input: ConfirmTerminationInput) {
     } else {
       // REJECT: Revert termination status
       const updated = await tx.booking.update({
-        where: { id: booking.id },
+        where: { id: booking.id, terminationStatus: "REQUESTED" },
         data: {
           terminationStatus: "REJECTED",
           history: {
@@ -326,5 +356,5 @@ export async function confirmTermination(input: ConfirmTerminationInput) {
 
       return updated;
     }
-  });
+  }, TX_OPTIONS);
 }

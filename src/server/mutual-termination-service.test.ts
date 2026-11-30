@@ -9,6 +9,12 @@ const { mockPrisma, mockCreditWallet } = vi.hoisted(() => ({
     roomUnit: {
       update: vi.fn(),
     },
+    rentalAgreement: {
+      update: vi.fn(),
+    },
+    walletTransaction: {
+      findFirst: vi.fn(),
+    },
     notification: {
       create: vi.fn(),
     },
@@ -154,7 +160,19 @@ describe("mutual-termination-service", () => {
       });
 
       expect(res.status).toBe("COMPLETED");
-      expect(mockCreditWallet).toHaveBeenCalled();
+      expect(mockPrisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        timeout: 20000,
+        maxWait: 10000,
+      });
+      expect(mockCreditWallet).toHaveBeenCalledWith(
+        expect.objectContaining({
+          profileId: "p-tenant",
+          amount: 1200000,
+          type: "RENT_REFUND",
+          referenceId: "b-1",
+          tx: mockPrisma,
+        })
+      );
       expect(mockPrisma.roomUnit.update).toHaveBeenCalledWith({
         where: { id: "unit-1" },
         data: { status: "AVAILABLE" },
@@ -168,6 +186,38 @@ describe("mutual-termination-service", () => {
           }),
         })
       );
+    });
+
+    it("skips duplicate RENT_REFUND credit when refund transaction already exists", async () => {
+      const requestedBooking = {
+        ...sampleBooking,
+        terminationStatus: "REQUESTED",
+        terminationRequestedBy: "TENANT",
+        terminationReason: "Pindah kerja",
+        terminationRefundAmount: 7700000,
+        agreement: { id: "agr-1" },
+      };
+
+      mockPrisma.booking.findFirst.mockResolvedValueOnce(requestedBooking);
+      mockPrisma.booking.update.mockResolvedValueOnce({
+        ...requestedBooking,
+        status: "COMPLETED",
+        terminationStatus: "APPROVED",
+      });
+      mockPrisma.walletTransaction.findFirst.mockResolvedValueOnce({ id: "existing-refund" });
+
+      const res = await confirmTermination({
+        bookingId: "b-1",
+        profile: ownerProfile,
+        action: "APPROVE",
+      });
+
+      expect(res.status).toBe("COMPLETED");
+      expect(mockCreditWallet).not.toHaveBeenCalled();
+      expect(mockPrisma.rentalAgreement.update).toHaveBeenCalledWith({
+        where: { id: "agr-1" },
+        data: expect.objectContaining({ status: "TERMINATED" }),
+      });
     });
 
     it("notifies owner when tenant approves owner-initiated termination request", async () => {

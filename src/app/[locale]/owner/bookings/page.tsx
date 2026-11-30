@@ -1128,6 +1128,7 @@ export default function OwnerBookingsPage() {
                               disabled={actionLoading === detail.id}
                               onClick={() => handleConfirmTermination(detail.id, "APPROVE")}
                             >
+                              {actionLoading === detail.id && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
                               {isEn ? "Approve Termination" : "Setujui Berhenti Sewa"}
                             </Button>
                             <Button

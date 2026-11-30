@@ -30,11 +30,12 @@ const LIGHT_TOAST_VARS = {
   "--error-text": "#991B1B",
 } as CSSProperties
 
-const Toaster = ({ theme = "light", style, ...props }: ToasterProps) => {
+const Toaster = ({ theme = "light", closeButton = false, style, ...props }: ToasterProps) => {
   return (
     <Sonner
       theme={theme}
       richColors
+      closeButton={closeButton}
       className="toaster group"
       style={{ ...LIGHT_TOAST_VARS, ...style }}
       icons={{

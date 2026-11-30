@@ -181,7 +181,7 @@ export default async function LocaleLayout({
             <ConditionalNavbar />
             <main id="main-content" className="flex-1">{children}</main>
             <ConditionalFooter />
-            <Toaster position="top-center" richColors closeButton />
+            <Toaster position="top-center" richColors />
           </SessionProvider>
         </NextIntlClientProvider>
       </body>
