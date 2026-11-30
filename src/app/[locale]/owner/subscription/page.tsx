@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { ShieldAlert } from "lucide-react";
 import DashboardShell from "@/components/DashboardShell";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { toast } from "@/hooks/use-toast";
@@ -29,6 +28,25 @@ interface SubscriptionInfo {
   activeUntil: string;
 }
 
+function getErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+async function requestSubscription(signal?: AbortSignal): Promise<{
+  subscription: SubscriptionInfo | null;
+  plans: Plan[];
+}> {
+  const res = await fetch("/api/owner/subscription", { signal });
+  if (!res.ok) {
+    throw new Error("Gagal memuat paket langganan.");
+  }
+  const json = await res.json();
+  return {
+    subscription: json.data?.subscription ?? null,
+    plans: json.data?.plans ?? [],
+  };
+}
+
 export default function OwnerSubscriptionPage() {
   const t = useTranslations("owner.subscription");
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -41,24 +59,33 @@ export default function OwnerSubscriptionPage() {
   async function loadSubscription() {
     try {
       setIsLoading(true);
-      const res = await fetch("/api/owner/subscription");
-      if (!res.ok) {
-        throw new Error("Gagal memuat paket langganan.");
-      }
-      const json = await res.json();
-      if (json.data) {
-        setSubscription(json.data.subscription);
-        setPlans(json.data.plans || []);
-      }
-    } catch (err: any) {
-      setErrorMessage(err.message || "Gagal memuat data");
+      const data = await requestSubscription();
+      setSubscription(data.subscription);
+      setPlans(data.plans);
+    } catch (err: unknown) {
+      setErrorMessage(getErrorMessage(err, "Gagal memuat data"));
     } finally {
       setIsLoading(false);
     }
   }
 
   useEffect(() => {
-    loadSubscription();
+    const controller = new AbortController();
+    requestSubscription(controller.signal)
+      .then((data) => {
+        setSubscription(data.subscription);
+        setPlans(data.plans);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setErrorMessage(getErrorMessage(err, "Gagal memuat data"));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      });
+    return () => controller.abort();
   }, []);
 
   async function handleSelectPlan(planId: string) {
@@ -81,8 +108,8 @@ export default function OwnerSubscriptionPage() {
       }
       await loadSubscription();
       toast.success("Paket langganan berhasil diperbarui.");
-    } catch (err: any) {
-      const msg = err.message || "Gagal memproses langganan.";
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err, "Gagal memproses langganan.");
       setErrorMessage(msg);
       toast.error(msg);
     } finally {
@@ -106,8 +133,8 @@ export default function OwnerSubscriptionPage() {
       setCancelOpen(false);
       await loadSubscription();
       toast.success("Paket langganan berhasil dibatalkan.");
-    } catch (err: any) {
-      const msg = err.message || "Gagal membatalkan paket.";
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err, "Gagal membatalkan paket.");
       setErrorMessage(msg);
       toast.error(msg);
     } finally {
@@ -153,28 +180,7 @@ export default function OwnerSubscriptionPage() {
 
   return (
     <DashboardShell role="owner">
-      <h1 className="mb-2 text-2xl font-medium tracking-tight text-nk-text">{t("title")}</h1>
-
-      {/* Demo Mode Notice */}
-      <div className="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900" role="note" aria-label="Pemberitahuan mode demo">
-        <div className="flex items-center gap-2 font-semibold text-amber-800">
-          <ShieldAlert className="size-4 shrink-0 text-amber-600" aria-hidden="true" />
-          <span>DEMO MODE — Midtrans Sandbox</span>
-        </div>
-        <p className="mt-1 leading-relaxed text-amber-800/90">
-          Pembayaran paket langganan diproses melalui <strong>Midtrans Sandbox</strong>.
-          Gunakan kartu uji coba Midtrans atau bayar Virtual Account melalui{" "}
-          <a
-            href="https://simulator.sandbox.midtrans.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-semibold underline underline-offset-2 hover:text-amber-950"
-          >
-            Midtrans Simulator
-          </a>
-          . Tidak ada biaya sungguhan yang didebit.
-        </p>
-      </div>
+      <h1 className="mb-4 text-2xl font-medium tracking-tight text-nk-text">{t("title")}</h1>
 
       {errorMessage && (
         <div className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
