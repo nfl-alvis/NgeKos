@@ -1,357 +1,45 @@
 "use client";
 
-import { Fragment, Suspense, useEffect, useRef, useState } from "react";
+import { Fragment, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, Check, CheckCheck, Clock, MessageSquare, Send, BellRing, Sparkles, Building2 } from "lucide-react";
+import { useLocale } from "next-intl";
+import { ArrowLeft, BellRing, Building2, MessageSquare, RotateCcw, Send } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import UserDashboardShell from "@/components/dashboard/UserDashboardShell";
+import { MessageStatusIcon, SquareClockIcon } from "@/components/chat/MessageStatusIcon";
+import { useConversationThread } from "@/hooks/useConversationThread";
+import {
+  formatChatDayLabel,
+  formatChatListTime,
+  formatChatTime,
+  resolveMessageStatus,
+} from "@/lib/chat-messages";
 import { cn } from "@/lib/utils";
-
-interface ConversationItem {
-  id: string;
-  name: string;
-  channel: string;
-  telegramConnected: boolean;
-  unread: number;
-  propertyName?: string;
-  propertySlug?: string;
-  messages: Array<{
-    id: string;
-    from: "owner" | "contact";
-    isMe?: boolean;
-    text: string;
-    at: string;
-    channel: string;
-    status?: "sending" | "sent" | "delivered" | "read";
-    readAt?: string | null;
-  }>;
-}
-
-function getMessageStatus(
-  m: {
-    id: string;
-    from: "owner" | "contact";
-    at: string;
-    status?: "sending" | "sent" | "delivered" | "read";
-    readAt?: string | null;
-  },
-  allMessages: Array<{
-    from: "owner" | "contact";
-    at: string;
-    status?: "sending" | "sent" | "delivered" | "read";
-    readAt?: string | null;
-  }>,
-  telegramConnected?: boolean
-): "sending" | "sent" | "delivered" | "read" {
-  if (m.status === "sending") return "sending";
-  if (m.readAt || m.status === "read") return "read";
-
-  const hasReply = allMessages.some(
-    (other) => other.from !== m.from && new Date(other.at).getTime() >= new Date(m.at).getTime()
-  );
-  if (hasReply) return "read";
-
-  if (m.status === "delivered") return "delivered";
-  if (telegramConnected) return "delivered";
-  if (m.status === "sent") return "sent";
-
-  return "sent";
-}
-
-function MessageStatusTick({ status }: { status: "sending" | "sent" | "delivered" | "read" }) {
-  if (status === "sending") {
-    return <Clock className="size-3 text-nk-text-inverse/70 animate-pulse shrink-0" aria-label="Mengirim..." />;
-  }
-  if (status === "sent") {
-    return <Check className="size-3.5 text-nk-text-inverse/70 shrink-0" aria-label="Terkirim" />;
-  }
-  if (status === "delivered") {
-    return <CheckCheck className="size-3.5 text-nk-text-inverse/70 shrink-0" aria-label="Tersampaikan" />;
-  }
-  return <CheckCheck className="size-3.5 text-sky-400 shrink-0" aria-label="Dibaca" />;
-}
 
 const dayKey = (iso: string) => iso.slice(0, 10);
 
-const formatTime = (iso: string) => {
-  try {
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return "";
-    const hours = d.getHours().toString().padStart(2, "0");
-    const minutes = d.getMinutes().toString().padStart(2, "0");
-    return `${hours}:${minutes}`;
-  } catch {
-    return "";
-  }
-};
-
-const formatChatListTime = (iso: string, locale: string) => {
-  try {
-    const target = new Date(iso);
-    if (isNaN(target.getTime())) return "";
-    const now = new Date();
-    const targetMidnight = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
-    const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const diffDays = Math.round((todayMidnight - targetMidnight) / (24 * 60 * 60 * 1000));
-
-    if (diffDays <= 0) {
-      const hours = target.getHours().toString().padStart(2, "0");
-      const minutes = target.getMinutes().toString().padStart(2, "0");
-      return `${hours}:${minutes}`;
-    }
-
-    if (diffDays === 1) {
-      return locale === "id" ? "Kemarin" : "Yesterday";
-    }
-
-    if (diffDays < 7) {
-      return target.toLocaleDateString(locale === "id" ? "id-ID" : "en-US", {
-        weekday: "long",
-      });
-    }
-
-    return target.toLocaleDateString(locale === "id" ? "id-ID" : "en-US", {
-      day: "numeric",
-      month: "short",
-    });
-  } catch {
-    return "";
-  }
-};
-
 function UserMessagesContent() {
-  const t = useTranslations("userDash");
   const locale = useLocale();
+  const isEn = locale === "en";
   const searchParams = useSearchParams();
   const targetSlug = searchParams.get("slug");
 
-  const [threads, setThreads] = useState<ConversationItem[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-  const [telegramStatus, setTelegramStatus] = useState<{ connected: boolean; username: string | null }>({
-    connected: false,
-    username: null,
+  const {
+    threads,
+    activeId,
+    active,
+    draft,
+    setDraft,
+    loading,
+    telegramStatus,
+    bottomRef,
+    selectConversation,
+    send,
+    retryFailedMessage,
+  } = useConversationThread({
+    senderRole: "contact",
+    targetPropertySlug: targetSlug,
   });
-
-  const bottomRef = useRef<HTMLDivElement>(null);
-
-  const fetchConversations = async () => {
-    try {
-      const res = await fetch("/api/conversations");
-      if (res.ok) {
-        const json = await res.json();
-        if (Array.isArray(json?.data)) {
-          setThreads(json.data);
-          // Auto-select jika ada query param slug
-          if (targetSlug && !activeId) {
-            const matched = json.data.find((c: ConversationItem) => c.propertySlug === targetSlug);
-            if (matched) {
-              setActiveId(matched.id);
-            }
-          }
-        }
-      }
-    } catch (err) {
-      console.error("Gagal memuat percakapan:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchTelegramStatus = async () => {
-    try {
-      const res = await fetch("/api/me");
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.data?.telegram) {
-          setTelegramStatus(json.data.telegram);
-        }
-      }
-    } catch {}
-  };
-
-  useEffect(() => {
-    fetchConversations();
-    fetchTelegramStatus();
-    const interval = setInterval(fetchConversations, 8000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const active = threads.find((c) => c.id === activeId) ?? null;
-
-  // Tandai pesan sudah dibaca saat membuka percakapan
-  useEffect(() => {
-    if (!activeId) return;
-    fetch(`/api/conversations/${activeId}/read`, { method: "POST" }).catch(() => {});
-    setThreads((prev) =>
-      prev.map((c) =>
-        c.id === activeId
-          ? {
-              ...c,
-              unread: 0,
-              messages: c.messages.map((m) =>
-                m.from === "owner" ? { ...m, readAt: m.readAt || new Date().toISOString() } : m
-              ),
-            }
-          : c
-      )
-    );
-  }, [activeId]);
-
-  // Auto scroll down saat pesan berubah
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [activeId, threads]);
-
-  const send = async () => {
-    if (!draft.trim() || !active || sending) return;
-    const currentDraft = draft.trim();
-    setDraft("");
-    setSending(true);
-
-    const tempMsgId = `m-${Date.now()}`;
-    const newMsg = {
-      id: tempMsgId,
-      from: "contact" as const,
-      isMe: true,
-      text: currentDraft,
-      at: new Date().toISOString(),
-      channel: active.channel,
-      status: "sending" as const,
-    };
-
-    // Optimistic UI update dengan status 'sending' (ikon jam kecil)
-    setThreads((prev) =>
-      prev.map((c) =>
-        c.id === active.id
-          ? {
-              ...c,
-              unread: 0,
-              messages: [...c.messages, newMsg],
-            }
-          : c
-      )
-    );
-
-    try {
-      const res = await fetch(`/api/conversations/${active.id}/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: currentDraft }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        const realId = json?.data?.id || tempMsgId;
-        const isDelivered = Boolean(json?.data?.telegramSent || active.telegramConnected);
-        const resolvedStatus = isDelivered ? "delivered" : "sent";
-
-        setThreads((prev) =>
-          prev.map((c) =>
-            c.id === active.id
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === tempMsgId
-                      ? {
-                          ...m,
-                          id: realId,
-                          status: resolvedStatus,
-                        }
-                      : m
-                  ),
-                }
-              : c
-          )
-        );
-
-        if (isDelivered) {
-          setTimeout(() => {
-            setThreads((prev) =>
-              prev.map((c) =>
-                c.id === active.id
-                  ? {
-                      ...c,
-                      messages: c.messages.map((m) =>
-                        m.id === realId ? { ...m, status: "read" as const } : m
-                      ),
-                    }
-                  : c
-              )
-            );
-          }, 3000);
-        }
-      } else {
-        const isDelivered = Boolean(active.telegramConnected);
-        const resolvedStatus = isDelivered ? "delivered" : "sent";
-        setThreads((prev) =>
-          prev.map((c) =>
-            c.id === active.id
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === tempMsgId ? { ...m, status: resolvedStatus } : m
-                  ),
-                }
-              : c
-          )
-        );
-      }
-    } catch (err) {
-      console.error("Gagal mengirim pesan:", err);
-      const isDelivered = Boolean(active.telegramConnected);
-      const resolvedStatus = isDelivered ? "delivered" : "sent";
-      setThreads((prev) =>
-        prev.map((c) =>
-          c.id === active.id
-            ? {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === tempMsgId ? { ...m, status: resolvedStatus } : m
-                ),
-              }
-            : c
-        )
-      );
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const formatDay = (iso: string) => {
-    try {
-      const target = new Date(iso);
-      if (isNaN(target.getTime())) return "";
-      const now = new Date();
-      const targetMidnight = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
-      const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-      const diffDays = Math.round((todayMidnight - targetMidnight) / (24 * 60 * 60 * 1000));
-
-      if (diffDays <= 0) {
-        return locale === "id" ? "Hari ini" : "Today";
-      }
-
-      if (diffDays === 1) {
-        return locale === "id" ? "Kemarin" : "Yesterday";
-      }
-
-      if (diffDays < 7) {
-        return target.toLocaleDateString(locale === "id" ? "id-ID" : "en-US", {
-          weekday: "long",
-        });
-      }
-
-      return target.toLocaleDateString(locale === "id" ? "id-ID" : "en-GB", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      });
-    } catch {
-      return "";
-    }
-  };
 
   return (
     <UserDashboardShell title="Pesan & Tanya Pemilik">
@@ -406,7 +94,7 @@ function UserMessagesContent() {
                     <li key={c.id}>
                       <button
                         type="button"
-                        onClick={() => setActiveId(c.id)}
+                        onClick={() => selectConversation(c.id)}
                         className={cn(
                           "flex w-full items-start gap-3 p-3.5 text-left transition-colors",
                           activeId === c.id ? "bg-nk-warm" : "hover:bg-nk-warm/50"
@@ -428,8 +116,14 @@ function UserMessagesContent() {
                               <span className="truncate">{c.propertyName}</span>
                             </p>
                           )}
-                          <p className="mt-0.5 truncate text-[11px] text-nk-text-muted">
-                            {last?.text || "Mulai obrolan..."}
+                          <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-nk-text-muted">
+                            {(last?.isMe ?? last?.from === "contact") && last?.status === "sending" && (
+                              <SquareClockIcon
+                                ariaLabel={isEn ? "Sending..." : "Mengirim..."}
+                                className="size-3 shrink-0 text-nk-text-muted"
+                              />
+                            )}
+                            <span className="truncate">{last?.text || "Mulai obrolan..."}</span>
                           </p>
                         </div>
                       </button>
@@ -448,7 +142,7 @@ function UserMessagesContent() {
             <header className="flex items-center gap-3 border-b border-nk-border p-3.5">
               <button
                 type="button"
-                onClick={() => setActiveId(null)}
+                onClick={() => selectConversation(null)}
                 aria-label="Kembali"
                 className="rounded-md border border-nk-border p-2 text-nk-text transition-colors hover:bg-nk-warm lg:hidden"
               >
@@ -481,17 +175,20 @@ function UserMessagesContent() {
                 const prev = active.messages[i - 1];
                 const showDate = !prev || dayKey(prev.at) !== dayKey(m.at);
                 const isMyMessage = m.isMe ?? m.from === "contact";
+                const resolvedStatus = isMyMessage
+                  ? resolveMessageStatus(m, active.messages, active.telegramConnected)
+                  : undefined;
 
                 return (
                   <Fragment key={m.id}>
                     {showDate && (
                       <div className="flex justify-center py-1">
                         <span className="rounded-full bg-nk-warm px-3 py-1 text-[11px] font-medium text-nk-text-muted shadow-xs">
-                          {formatDay(m.at)}
+                          {formatChatDayLabel(m.at, locale)}
                         </span>
                       </div>
                     )}
-                    <div className={cn("flex", isMyMessage ? "justify-end" : "justify-start")}>
+                    <div className={cn("flex flex-col", isMyMessage ? "items-end" : "items-start")}>
                       <div
                         className={cn(
                           "relative min-w-[76px] max-w-[82%] sm:max-w-[70%] rounded-2xl px-3.5 pt-2 pb-1.5 shadow-sm",
@@ -509,18 +206,24 @@ function UserMessagesContent() {
                             isMyMessage ? "text-nk-text-inverse/70" : "text-nk-text-muted"
                           )}
                         >
-                          <span>{formatTime(m.at)}</span>
-                          {isMyMessage && (
-                            <MessageStatusTick
-                              status={getMessageStatus(
-                                m,
-                                active.messages,
-                                active.telegramConnected
-                              )}
-                            />
+                          <span>{formatChatTime(m.at)}</span>
+                          {resolvedStatus && (
+                            <MessageStatusIcon status={resolvedStatus} isEn={isEn} />
                           )}
                         </div>
                       </div>
+                      {resolvedStatus === "failed" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            retryFailedMessage(active.id, m.id, m.text, Boolean(active.telegramConnected))
+                          }
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#9C3B32] hover:underline"
+                        >
+                          <RotateCcw className="size-3" aria-hidden="true" />
+                          {isEn ? "Failed · Retry" : "Gagal · Kirim ulang"}
+                        </button>
+                      )}
                     </div>
                   </Fragment>
                 );
@@ -541,14 +244,14 @@ function UserMessagesContent() {
                       send();
                     }
                   }}
-                  placeholder="Ketik pesan Anda..."
+                  placeholder={isEn ? "Type your message..." : "Ketik pesan Anda..."}
                   className="max-h-32 min-h-[42px] flex-1 resize-none rounded-md border border-nk-border bg-nk-bg px-3 py-2.5 text-xs text-nk-text outline-none placeholder:text-nk-text-muted focus:border-nk-accent sm:text-sm"
                 />
                 <button
                   type="button"
                   onClick={send}
-                  disabled={!draft.trim() || sending}
-                  aria-label="Kirim"
+                  disabled={!draft.trim()}
+                  aria-label={isEn ? "Send" : "Kirim"}
                   className="flex size-[42px] shrink-0 items-center justify-center rounded-md bg-nk-accent text-nk-text-inverse transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Send className="size-4" />

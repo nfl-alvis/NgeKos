@@ -1,17 +1,24 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, Check, CheckCheck, Clock, MoreHorizontal, Search, Send } from "lucide-react";
+import { ArrowLeft, MoreHorizontal, RotateCcw, Search, Send } from "lucide-react";
 import DashboardShell from "@/components/DashboardShell";
+import { MessageStatusIcon, SquareClockIcon } from "@/components/chat/MessageStatusIcon";
+import { useConversationThread } from "@/hooks/useConversationThread";
+import {
+  formatChatDayLabel,
+  formatChatListTime,
+  formatChatTime,
+  resolveMessageStatus,
+} from "@/lib/chat-messages";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { Conversation, MessageStatus } from "@/lib/data/types";
 import { cn } from "@/lib/utils";
 
 const MESSAGE_TEMPLATES = [
@@ -20,147 +27,28 @@ const MESSAGE_TEMPLATES = [
   { id: "tpl-3", label: "Info kunjungan teknisi", body: "Halo, kunjungan teknisi dijadwalkan besok pagi pukul 09.00. Mohon pastikan kamar bisa diakses ya." },
 ];
 
-function getMessageStatus(
-  m: {
-    id: string;
-    from: "owner" | "contact";
-    at: string;
-    status?: MessageStatus;
-    readAt?: string | null;
-  },
-  allMessages: Array<{
-    from: "owner" | "contact";
-    at: string;
-    status?: MessageStatus;
-    readAt?: string | null;
-  }>,
-  telegramConnected?: boolean
-): MessageStatus {
-  if (m.status === "sending") return "sending";
-  if (m.readAt || m.status === "read") return "read";
-
-  const hasReply = allMessages.some(
-    (other) => other.from !== m.from && new Date(other.at).getTime() >= new Date(m.at).getTime()
-  );
-  if (hasReply) return "read";
-
-  if (m.status === "delivered") return "delivered";
-  if (telegramConnected) return "delivered";
-  if (m.status === "sent") return "sent";
-
-  return "sent";
-}
-
-function MessageStatusTick({ status }: { status: MessageStatus }) {
-  if (status === "sending") {
-    return <Clock className="size-3 text-nk-text-inverse/70 animate-pulse shrink-0" aria-label="Mengirim..." />;
-  }
-  if (status === "sent") {
-    return <Check className="size-3.5 text-nk-text-inverse/70 shrink-0" aria-label="Terkirim" />;
-  }
-  if (status === "delivered") {
-    return <CheckCheck className="size-3.5 text-nk-text-inverse/70 shrink-0" aria-label="Tersampaikan" />;
-  }
-  return <CheckCheck className="size-3.5 text-sky-400 shrink-0" aria-label="Dibaca" />;
-}
-
 const dayKey = (iso: string) => iso.slice(0, 10);
-
-const formatTime = (iso: string) => {
-  try {
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return "";
-    const hours = d.getHours().toString().padStart(2, "0");
-    const minutes = d.getMinutes().toString().padStart(2, "0");
-    return `${hours}:${minutes}`;
-  } catch {
-    return "";
-  }
-};
-
-const formatChatListTime = (iso: string, locale: string) => {
-  try {
-    const target = new Date(iso);
-    if (isNaN(target.getTime())) return "";
-    const now = new Date();
-    const targetMidnight = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
-    const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const diffDays = Math.round((todayMidnight - targetMidnight) / (24 * 60 * 60 * 1000));
-
-    if (diffDays <= 0) {
-      const hours = target.getHours().toString().padStart(2, "0");
-      const minutes = target.getMinutes().toString().padStart(2, "0");
-      return `${hours}:${minutes}`;
-    }
-
-    if (diffDays === 1) {
-      return locale === "id" ? "Kemarin" : "Yesterday";
-    }
-
-    if (diffDays < 7) {
-      return target.toLocaleDateString(locale === "id" ? "id-ID" : "en-US", {
-        weekday: "long",
-      });
-    }
-
-    return target.toLocaleDateString(locale === "id" ? "id-ID" : "en-US", {
-      day: "numeric",
-      month: "short",
-    });
-  } catch {
-    return "";
-  }
-};
 
 export default function OwnerMessagesPage() {
   const t = useTranslations("owner.messages");
   const locale = useLocale();
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [threads, setThreads] = useState<Conversation[]>([]);
-  const [draft, setDraft] = useState("");
+  const isEn = locale === "en";
   const [search, setSearch] = useState("");
   const [templatesOpen, setTemplatesOpen] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [telegramStatus, setTelegramStatus] = useState<{ connected: boolean; username: string | null }>({
-    connected: false,
-    username: null,
-  });
-  const bottomRef = useRef<HTMLDivElement>(null);
 
-  const fetchConversations = async () => {
-    try {
-      const res = await fetch("/api/conversations");
-      if (res.ok) {
-        const json = await res.json();
-        if (Array.isArray(json?.data)) {
-          setThreads(json.data);
-        }
-      }
-    } catch {
-      // ignore
-    }
-  };
-
-  const fetchTelegramStatus = async () => {
-    try {
-      const res = await fetch("/api/me");
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.data?.telegram) {
-          setTelegramStatus(json.data.telegram);
-        }
-      }
-    } catch {}
-  };
-
-  useEffect(() => {
-    fetchConversations();
-    fetchTelegramStatus();
-    const interval = setInterval(fetchConversations, 8000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const active = threads.find((c) => c.id === activeId) ?? null;
+  const {
+    threads,
+    activeId,
+    active,
+    draft,
+    setDraft,
+    telegramStatus,
+    bottomRef,
+    selectConversation: selectThread,
+    send,
+    retryFailedMessage,
+    removeConversation: removeChat,
+  } = useConversationThread({ senderRole: "owner" });
 
   const filtered = threads.filter(
     (c) =>
@@ -168,180 +56,9 @@ export default function OwnerMessagesPage() {
       c.messages.some((m) => m.text.toLowerCase().includes(search.toLowerCase()))
   );
 
-  // Tandai pesan sudah dibaca saat membuka percakapan
-  useEffect(() => {
-    if (!activeId) return;
-    fetch(`/api/conversations/${activeId}/read`, { method: "POST" }).catch(() => {});
-    setThreads((prev) =>
-      prev.map((c) =>
-        c.id === activeId
-          ? {
-              ...c,
-              unread: 0,
-              messages: c.messages.map((m) =>
-                m.from === "contact" ? { ...m, readAt: m.readAt || new Date().toISOString() } : m
-              ),
-            }
-          : c
-      )
-    );
-  }, [activeId]);
-
-  // scroll ke bawah saat ganti percakapan / kirim pesan
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [activeId, threads]);
-
-  const send = async () => {
-    if (!draft.trim() || !active || sending) return;
-    const currentDraft = draft.trim();
-    setDraft("");
-    setSending(true);
-
-    const tempMsgId = `m-${Date.now()}`;
-    const newMsg = {
-      id: tempMsgId,
-      from: "owner" as const,
-      text: currentDraft,
-      at: new Date().toISOString(),
-      channel: active.channel,
-      status: "sending" as const,
-    };
-
-    // Optimistic UI update dengan status 'sending' (ikon jam kecil)
-    setThreads((prev) =>
-      prev.map((c) =>
-        c.id === active.id
-          ? {
-              ...c,
-              unread: 0,
-              messages: [...c.messages, newMsg],
-            }
-          : c
-      )
-    );
-
-    try {
-      const res = await fetch(`/api/conversations/${active.id}/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: currentDraft }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        const realId = json?.data?.id || tempMsgId;
-        const isDelivered = Boolean(json?.data?.telegramSent || active.telegramConnected);
-        const resolvedStatus: MessageStatus = isDelivered ? "delivered" : "sent";
-
-        setThreads((prev) =>
-          prev.map((c) =>
-            c.id === active.id
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === tempMsgId
-                      ? {
-                          ...m,
-                          id: realId,
-                          status: resolvedStatus,
-                        }
-                      : m
-                  ),
-                }
-              : c
-          )
-        );
-
-        // Simulasi jika lawan bicara membuka chat setelah beberapa detik (centang 2 berubah jadi biru)
-        if (isDelivered) {
-          setTimeout(() => {
-            setThreads((prev) =>
-              prev.map((c) =>
-                c.id === active.id
-                  ? {
-                      ...c,
-                      messages: c.messages.map((m) =>
-                        m.id === realId ? { ...m, status: "read" as const } : m
-                      ),
-                    }
-                  : c
-              )
-            );
-          }, 3000);
-        }
-      } else {
-        const isDelivered = Boolean(active.telegramConnected);
-        const resolvedStatus: MessageStatus = isDelivered ? "delivered" : "sent";
-        setThreads((prev) =>
-          prev.map((c) =>
-            c.id === active.id
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === tempMsgId ? { ...m, status: resolvedStatus } : m
-                  ),
-                }
-              : c
-          )
-        );
-      }
-    } catch (err) {
-      console.error("Gagal mengirim pesan:", err);
-      const isDelivered = Boolean(active.telegramConnected);
-      const resolvedStatus: MessageStatus = isDelivered ? "delivered" : "sent";
-      setThreads((prev) =>
-        prev.map((c) =>
-          c.id === active.id
-            ? {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === tempMsgId ? { ...m, status: resolvedStatus } : m
-                ),
-              }
-            : c
-        )
-      );
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const removeChat = (id: string) => {
-    setThreads((prev) => prev.filter((c) => c.id !== id));
-    if (activeId === id) setActiveId(null);
-  };
-
-  const formatDay = (iso: string) => {
-    try {
-      const target = new Date(iso);
-      if (isNaN(target.getTime())) return "";
-      const now = new Date();
-      const targetMidnight = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
-      const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-      const diffDays = Math.round((todayMidnight - targetMidnight) / (24 * 60 * 60 * 1000));
-
-      if (diffDays <= 0) {
-        return locale === "id" ? "Hari ini" : "Today";
-      }
-
-      if (diffDays === 1) {
-        return locale === "id" ? "Kemarin" : "Yesterday";
-      }
-
-      if (diffDays < 7) {
-        return target.toLocaleDateString(locale === "id" ? "id-ID" : "en-US", {
-          weekday: "long",
-        });
-      }
-
-      return target.toLocaleDateString(locale === "id" ? "id-ID" : "en-GB", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      });
-    } catch {
-      return "";
-    }
+  const selectConversation = (id: string | null) => {
+    selectThread(id);
+    setTemplatesOpen(false);
   };
 
   return (
@@ -401,10 +118,7 @@ export default function OwnerMessagesPage() {
                   >
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveId(c.id);
-                        setTemplatesOpen(false);
-                      }}
+                      onClick={() => selectConversation(c.id)}
                       className="flex min-w-0 flex-1 items-center gap-3 px-2 py-3.5 text-left"
                     >
                       <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-nk-warm text-sm font-medium text-nk-text ring-1 ring-nk-border">
@@ -417,7 +131,13 @@ export default function OwnerMessagesPage() {
                             {last ? formatChatListTime(last.at, locale) : ""}
                           </span>
                         </span>
-                        <span className="mt-0.5 flex items-center gap-2">
+                        <span className="mt-0.5 flex items-center gap-1.5">
+                          {last?.from === "owner" && last.status === "sending" && (
+                            <SquareClockIcon
+                              ariaLabel={isEn ? "Sending..." : "Mengirim..."}
+                              className="size-3 shrink-0 text-nk-text-muted"
+                            />
+                          )}
                           <span className="truncate text-xs text-nk-text-muted">{last?.text}</span>
                           {c.unread > 0 && (
                             <span className="shrink-0 rounded-full bg-nk-accent px-1.5 py-0.5 text-[10px] font-medium text-nk-text-inverse">
@@ -464,10 +184,7 @@ export default function OwnerMessagesPage() {
             <header className="flex items-center gap-3 border-b border-nk-border p-3.5">
               <button
                 type="button"
-                onClick={() => {
-                  setActiveId(null);
-                  setTemplatesOpen(false);
-                }}
+                onClick={() => selectConversation(null)}
                 aria-label={t("back")}
                 className="rounded-md border border-nk-border p-2 text-nk-text transition-colors hover:bg-nk-warm lg:hidden"
               >
@@ -510,16 +227,19 @@ export default function OwnerMessagesPage() {
                 const prev = active.messages[i - 1];
                 const showDate = !prev || dayKey(prev.at) !== dayKey(m.at);
                 const isOwner = m.from === "owner";
+                const resolvedStatus = isOwner
+                  ? resolveMessageStatus(m, active.messages, active.telegramConnected)
+                  : undefined;
                 return (
                   <Fragment key={m.id}>
                     {showDate && (
                       <div className="flex justify-center py-1">
                         <span className="rounded-full bg-nk-warm px-3 py-1 text-[11px] font-medium text-nk-text-muted shadow-xs">
-                          {formatDay(m.at)}
+                          {formatChatDayLabel(m.at, locale)}
                         </span>
                       </div>
                     )}
-                    <div className={cn("flex", isOwner ? "justify-end" : "justify-start")}>
+                    <div className={cn("flex flex-col", isOwner ? "items-end" : "items-start")}>
                       <div
                         className={cn(
                           "relative min-w-[76px] max-w-[82%] sm:max-w-[70%] rounded-2xl px-3.5 pt-2 pb-1.5 shadow-sm",
@@ -537,18 +257,24 @@ export default function OwnerMessagesPage() {
                             isOwner ? "text-nk-text-inverse/70" : "text-nk-text-muted"
                           )}
                         >
-                          <span>{formatTime(m.at)}</span>
-                          {isOwner && (
-                            <MessageStatusTick
-                              status={getMessageStatus(
-                                m,
-                                active.messages,
-                                active.telegramConnected
-                              )}
-                            />
+                          <span>{formatChatTime(m.at)}</span>
+                          {resolvedStatus && (
+                            <MessageStatusIcon status={resolvedStatus} isEn={isEn} />
                           )}
                         </div>
                       </div>
+                      {resolvedStatus === "failed" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            retryFailedMessage(active.id, m.id, m.text, Boolean(active.telegramConnected))
+                          }
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#9C3B32] hover:underline"
+                        >
+                          <RotateCcw className="size-3" aria-hidden="true" />
+                          {isEn ? "Failed · Retry" : "Gagal · Kirim ulang"}
+                        </button>
+                      )}
                     </div>
                   </Fragment>
                 );

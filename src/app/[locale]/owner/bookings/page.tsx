@@ -12,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DashboardFilterDropdown, DashboardSearchInput } from "@/components/dashboard/ListToolbar";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,12 +26,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { AlertCircle, AlertTriangle, CalendarCheck, Loader2, RefreshCw } from "lucide-react";
+import { AlertCircle, AlertTriangle, CalendarCheck, CheckCircle2, Clock, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
+import {
+  computeOwnerBookingCounts,
+  filterOwnerBookings,
+  needsOwnerAttention,
+  needsOwnerCheckoutReview,
+  needsOwnerTerminationReview,
+  type OwnerBookingFilter,
+} from "@/lib/owner-bookings";
+import {
+  TerminationRejectDialog,
+  TerminationReviewDialog,
+  confirmTerminationApi,
+} from "@/components/TerminationReviewDialogs";
 import type { Booking, BookingStatus } from "@/lib/data/types";
-import { formatIDR } from "@/lib/utils";
-
-type Tab = "all" | "pending" | "processing" | "done" | "rejected";
+import { cn, formatIDR } from "@/lib/utils";
 
 interface BookingApiDto {
   id: string;
@@ -142,17 +153,28 @@ async function fetchOwnerBookings(isEn: boolean, signal?: AbortSignal): Promise<
 
 function BookingsSkeleton() {
   return (
-    <div className="space-y-5">
-      <Skeleton className="h-10 w-full max-w-md rounded-lg" />
-      <div className="hidden rounded-xl border border-[#E5E4DE] bg-nk-surface p-4 space-y-3 lg:block">
-        {[1, 2, 3, 4, 5].map((idx) => (
-          <Skeleton key={idx} className="h-12 w-full" />
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[1, 2, 3, 4].map((idx) => (
+          <div key={idx} className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-4 space-y-2.5">
+            <Skeleton className="h-3 w-28" />
+            <Skeleton className="h-6 w-12" />
+          </div>
         ))}
       </div>
-      <div className="space-y-3 lg:hidden">
-        {[1, 2, 3].map((idx) => (
-          <Skeleton key={idx} className="h-28 w-full rounded-xl" />
-        ))}
+      <div className="overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface">
+        <div className="flex flex-col gap-3 border-b border-nk-border bg-[#FAF8F4] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <Skeleton className="h-5 w-40" />
+          <div className="flex gap-2">
+            <Skeleton className="h-9 w-64" />
+            <Skeleton className="size-9" />
+          </div>
+        </div>
+        <div className="p-4 space-y-3">
+          {[1, 2, 3, 4, 5].map((idx) => (
+            <Skeleton key={idx} className="h-12 w-full" />
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -166,7 +188,13 @@ function statusBadge(b: Booking, tr: Record<string, string>, isEn: boolean) {
       return <StatusBadge color="blue">{tr.awaitPay}</StatusBadge>;
     case "active":
       if (b.checkedOutAt) {
-        return <StatusBadge color="gray">{isEn ? "Checked Out" : "Selesai Check-out"}</StatusBadge>;
+        return (
+          <StatusBadge color="gray">
+            {b.terminationStatus === "APPROVED"
+              ? isEn ? "Early Stop Approved" : "Berhenti Sewa Disetujui"
+              : isEn ? "Checked Out" : "Selesai Check-out"}
+          </StatusBadge>
+        );
       }
       if (b.terminationStatus === "REQUESTED") {
         return (
@@ -201,8 +229,10 @@ export default function OwnerBookingsPage() {
   const isEn = locale === "en";
   const dateLocale = isEn ? "en-GB" : "id-ID";
 
-  const [tab, setTab] = useState<Tab>("all");
+  const [filter, setFilter] = useState<OwnerBookingFilter>("all");
+  const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<Booking | null>(null);
+  const [termReviewTarget, setTermReviewTarget] = useState<Booking | null>(null);
   const [rejectTarget, setRejectTarget] = useState<Booking | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [bookingsList, setBookingsList] = useState<Booking[]>([]);
@@ -241,27 +271,24 @@ export default function OwnerBookingsPage() {
       .finally(() => setIsRefreshing(false));
   };
 
-  const filtered = useMemo(() => {
-    switch (tab) {
-      case "pending":
-        return bookingsList.filter((b) => b.status === "pending");
-      case "processing":
-        return bookingsList.filter((b) => b.status === "approved-awaiting-payment");
-      case "done":
-        return bookingsList.filter((b) => b.status === "active");
-      case "rejected":
-        return bookingsList.filter((b) => ["rejected", "expired", "cancelled"].includes(b.status));
-      default:
-        return bookingsList;
-    }
-  }, [tab, bookingsList]);
+  const counts = useMemo(() => computeOwnerBookingCounts(bookingsList), [bookingsList]);
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "all", label: t("tabAll") },
-    { id: "pending", label: t("tabPending") },
-    { id: "processing", label: t("tabProcessing") },
-    { id: "done", label: t("tabDone") },
-    { id: "rejected", label: t("tabRejected") },
+  const filtered = useMemo(
+    () => filterOwnerBookings(bookingsList, filter, search),
+    [bookingsList, filter, search]
+  );
+
+  const filterOptions: { id: OwnerBookingFilter; label: string; count: number }[] = [
+    { id: "all", label: t("tabAll"), count: counts.total },
+    { id: "pending", label: t("tabPending"), count: counts.pending },
+    { id: "processing", label: t("tabProcessing"), count: counts.processing },
+    {
+      id: "attention",
+      label: isEn ? "Early Stop / Check-Out" : "Berhenti Sewa / Check-Out",
+      count: counts.attention,
+    },
+    { id: "done", label: t("tabDone"), count: counts.done },
+    { id: "rejected", label: t("tabRejected"), count: counts.rejected },
   ];
 
   const tr: Record<string, string> = {
@@ -378,20 +405,12 @@ export default function OwnerBookingsPage() {
   const [isSubmittingTermination, setIsSubmittingTermination] = useState(false);
 
   const [termRejectTarget, setTermRejectTarget] = useState<Booking | null>(null);
-  const [termRejectReason, setTermRejectReason] = useState("");
 
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
   const [cancelReason, setCancelReason] = useState("");
 
   const pendingAttentionBookings = useMemo(
-    () =>
-      bookingsList.filter(
-        (b) =>
-          b.status === "active" &&
-          !b.checkedOutAt &&
-          ((b.terminationStatus === "REQUESTED" && b.terminationRequestedBy === "TENANT") ||
-            Boolean(b.checkOutRequestedAt))
-      ),
+    () => bookingsList.filter(needsOwnerAttention),
     [bookingsList]
   );
 
@@ -508,22 +527,7 @@ export default function OwnerBookingsPage() {
   ) => {
     setActionLoading(bookingId);
     try {
-      const res = await fetch(`/api/bookings/${bookingId}/terminate-confirm`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          ...(rejectionReason?.trim() ? { rejectionReason: rejectionReason.trim() } : {}),
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          data?.error?.message ||
-            data?.message ||
-            (isEn ? "Failed to process request" : "Gagal memproses permohonan")
-        );
-      }
+      await confirmTerminationApi(bookingId, action, rejectionReason);
       toast.success(
         action === "APPROVE"
           ? isEn
@@ -534,8 +538,8 @@ export default function OwnerBookingsPage() {
             : "Permohonan penghentian sewa ditolak."
       );
       setDetail(null);
+      setTermReviewTarget(null);
       setTermRejectTarget(null);
-      setTermRejectReason("");
       reloadBookings();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : isEn ? "An error occurred" : "Terjadi kesalahan");
@@ -706,7 +710,14 @@ export default function OwnerBookingsPage() {
               type="button"
               variant="primary"
               size="sm"
-              onClick={() => setDetail(pendingAttentionBookings[0])}
+              onClick={() => {
+                const first = pendingAttentionBookings[0];
+                if (needsOwnerTerminationReview(first)) {
+                  setTermReviewTarget(first);
+                } else {
+                  setDetail(first);
+                }
+              }}
             >
               {isEn ? "Review Now" : "Tinjau Sekarang"}
             </Button>
@@ -716,171 +727,385 @@ export default function OwnerBookingsPage() {
         {isLoading ? (
           <BookingsSkeleton />
         ) : (
-          <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-w-0">
-            <TabsList className="no-scrollbar mb-5 flex h-auto w-fit max-w-full justify-start gap-1 overflow-x-auto rounded-lg border border-[#E5E4DE] bg-nk-surface p-1">
-              {tabs.map((tab2) => (
-                <TabsTrigger
-                  key={tab2.id}
-                  value={tab2.id}
-                  className="shrink-0 whitespace-nowrap rounded-md px-3.5 py-2 text-sm font-normal transition-colors data-[state=active]:bg-nk-accent data-[state=active]:font-medium data-[state=active]:text-nk-text-inverse data-[state=inactive]:text-nk-text-muted hover:data-[state=inactive]:text-nk-text"
-                >
-                  {tab2.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+          <div className="space-y-6">
+            {/* Clickable 4-metric KPI summary strip (also serves as status quick-filters) */}
+            <section
+              aria-label={isEn ? "Booking Summary" : "Ringkasan Status Booking"}
+              className="grid grid-cols-2 gap-3 sm:grid-cols-4"
+            >
+              {[
+                {
+                  id: "all" as const,
+                  label: t("tabAll"),
+                  value: counts.total,
+                  icon: CalendarCheck,
+                  note: counts.attention > 0
+                    ? isEn
+                      ? `${counts.attention} need review`
+                      : `${counts.attention} perlu ditinjau`
+                    : isEn
+                      ? "All requests"
+                      : "Total pengajuan",
+                },
+                {
+                  id: "pending" as const,
+                  label: t("tabPending"),
+                  value: counts.pending,
+                  icon: Clock,
+                  note: isEn ? "Needs approval" : "Butuh respons owner",
+                },
+                {
+                  id: "processing" as const,
+                  label: t("tabProcessing"),
+                  value: counts.processing,
+                  icon: AlertTriangle,
+                  note: isEn ? "Awaiting payment" : "Menunggu bayar",
+                },
+                {
+                  id: "done" as const,
+                  label: t("tabDone"),
+                  value: counts.done,
+                  icon: CheckCircle2,
+                  note: isEn ? "Active leases" : "Sewa aktif",
+                },
+              ].map((item) => {
+                const Icon = item.icon;
+                const activeCard = filter === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setFilter((prev) => (prev === item.id && item.id !== "all" ? "all" : item.id))}
+                    className={cn(
+                      "rounded-xl border bg-nk-surface p-4 text-left shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition-colors",
+                      activeCard
+                        ? "border-nk-accent bg-[#FDF8F6] ring-1 ring-nk-accent/25"
+                        : "border-[#E5E4DE] hover:border-[#D4D1C8]"
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-medium text-[#57534E]">{item.label}</span>
+                      <Icon className="size-4 shrink-0 text-nk-text-muted" aria-hidden="true" />
+                    </div>
+                    <p className="mt-2 text-2xl font-semibold leading-none tracking-tight tabular-nums text-nk-text">
+                      {item.value}
+                    </p>
+                    <p className="mt-2 truncate text-[11px] text-nk-text-muted tabular-nums">{item.note}</p>
+                  </button>
+                );
+              })}
+            </section>
 
-            {/* Desktop Table */}
-            <div className="hidden overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_2px_rgba(28,25,23,0.04)] lg:block">
-              <Table className="w-full text-sm">
-                <TableHeader>
-                  <TableRow className="border-b border-nk-border text-left text-xs text-nk-text-muted">
-                    <TableHead className="px-4 py-3 font-medium">{t("colName")}</TableHead>
-                    <TableHead className="px-4 py-3 font-medium">{t("colProperty")}</TableHead>
-                    <TableHead className="px-4 py-3 font-medium">{t("colDate")}</TableHead>
-                    <TableHead className="px-4 py-3 font-medium">{t("colStatus")}</TableHead>
-                    <TableHead className="px-4 py-3 font-medium">{t("colAction")}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filtered.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={5} className="py-12 text-center">
-                        <div className="mx-auto flex max-w-xs flex-col items-center gap-2 text-xs text-nk-text-muted">
-                          <CalendarCheck className="size-6 opacity-40" aria-hidden="true" />
-                          <p>{isEn ? "No booking applications yet." : "Tidak ada pengajuan sewa."}</p>
-                        </div>
-                      </TableCell>
+            {/* Directory Surface with Search + Compact Filter Dropdown */}
+            <section className="min-w-0 overflow-hidden rounded-xl border border-[#E5E4DE] bg-nk-surface shadow-[0_1px_3px_rgba(28,25,23,0.04)]">
+              <div className="flex flex-col gap-4 border-b border-nk-border bg-[#FAF8F4] px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
+                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                  <div className="min-w-0">
+                    <h2 className="text-base font-semibold tracking-tight text-nk-text sm:text-lg">
+                      {isEn ? "Booking Directory" : "Daftar Pengajuan & Sewa"}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-nk-text-muted tabular-nums">
+                      {isEn
+                        ? `Showing ${filtered.length} of ${bookingsList.length} bookings`
+                        : `Menampilkan ${filtered.length} dari ${bookingsList.length} booking`}
+                    </p>
+                  </div>
+                  {filter !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => setFilter("all")}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#F3DFD7] bg-[#FDF8F6] px-2.5 py-0.5 text-[11px] font-medium text-[#9A4928] transition-colors hover:bg-[#F3DFD7]/60"
+                    >
+                      {filterOptions.find((o) => o.id === filter)?.label}
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <DashboardSearchInput
+                    value={search}
+                    onChange={setSearch}
+                    placeholder={
+                      isEn
+                        ? "Search tenant, code, property, room..."
+                        : "Cari nama penyewa, kode booking, kos, kamar..."
+                    }
+                    clearAriaLabel={isEn ? "Clear search" : "Hapus pencarian"}
+                  />
+                  <DashboardFilterDropdown
+                    ariaLabel={isEn ? "Filter bookings" : "Filter status booking"}
+                    options={filterOptions}
+                    value={filter}
+                    onChange={setFilter}
+                  />
+                </div>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden lg:block">
+                <Table className="w-full text-sm">
+                  <TableHeader>
+                    <TableRow className="border-b border-nk-border text-left text-xs text-nk-text-muted">
+                      <TableHead className="px-4 py-3 font-medium">{t("colName")}</TableHead>
+                      <TableHead className="px-4 py-3 font-medium">{t("colProperty")}</TableHead>
+                      <TableHead className="px-4 py-3 font-medium">{t("colDate")}</TableHead>
+                      <TableHead className="px-4 py-3 font-medium">{t("colStatus")}</TableHead>
+                      <TableHead className="px-4 py-3 font-medium">{t("colAction")}</TableHead>
                     </TableRow>
-                  ) : (
-                    filtered.map((b) => (
-                      <TableRow key={b.id} className="border-b border-[#F1EFE9] last:border-b-0">
-                        <TableCell className="px-4 py-3">
-                          <p className="font-medium text-nk-text">{b.applicantName}</p>
-                          <p className="font-mono text-xs tabular-nums text-nk-text-muted">{b.code || b.id}</p>
-                        </TableCell>
-                        <TableCell className="px-4 py-3 text-nk-text">
-                          {b.propertyName}
-                          <span className="block text-xs text-nk-text-muted">
-                            {b.roomType} ({b.roomNumber})
-                          </span>
-                        </TableCell>
-                        <TableCell className="px-4 py-3 tabular-nums text-nk-text-muted">
-                          {new Date(b.createdAt).toLocaleDateString(dateLocale, {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                          })}
-                        </TableCell>
-                        <TableCell className="px-4 py-3">{statusBadge(b, tr, isEn)}</TableCell>
-                        <TableCell className="px-4 py-3">
-                          {b.status === "pending" ? (
-                            <div className="flex gap-2">
+                  </TableHeader>
+                  <TableBody>
+                    {filtered.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="py-14 text-center">
+                          <div className="mx-auto flex max-w-xs flex-col items-center gap-2 text-xs text-nk-text-muted">
+                            <CalendarCheck className="size-7 opacity-40" aria-hidden="true" />
+                            <p className="font-medium text-nk-text">
+                              {search || filter !== "all"
+                                ? isEn
+                                  ? "No matching bookings found."
+                                  : "Tidak ada booking yang cocok dengan filter."
+                                : isEn
+                                  ? "No booking applications yet."
+                                  : "Tidak ada pengajuan sewa."}
+                            </p>
+                            {(search || filter !== "all") && (
                               <Button
                                 type="button"
-                                variant="success"
+                                variant="outline"
                                 size="sm"
-                                disabled={actionLoading === b.id}
-                                onClick={() => handleApprove(b)}
+                                className="mt-1"
+                                onClick={() => {
+                                  setSearch("");
+                                  setFilter("all");
+                                }}
                               >
-                                {actionLoading === b.id && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
-                                {to("approve")}
+                                {isEn ? "Reset Filters" : "Atur Ulang Filter"}
                               </Button>
-                              <Button
-                                type="button"
-                                variant="destructive"
-                                size="sm"
-                                disabled={actionLoading === b.id}
-                                onClick={() => setRejectTarget(b)}
-                              >
-                                {to("reject")}
-                              </Button>
-                            </div>
-                          ) : (
-                            <Button type="button" variant="outline" size="sm" onClick={() => setDetail(b)}>
-                              {t("viewDetail")}
-                            </Button>
-                          )}
+                            )}
+                          </div>
                         </TableCell>
                       </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </div>
+                    ) : (
+                      filtered.map((b) => (
+                        <TableRow key={b.id} className="border-b border-[#F1EFE9] last:border-b-0">
+                          <TableCell className="px-4 py-3">
+                            <p className="font-medium text-nk-text">{b.applicantName}</p>
+                            <p className="font-mono text-xs tabular-nums text-nk-text-muted">{b.code || b.id}</p>
+                          </TableCell>
+                          <TableCell className="px-4 py-3 text-nk-text">
+                            {b.propertyName}
+                            <span className="block text-xs text-nk-text-muted">
+                              {b.roomType} ({b.roomNumber})
+                            </span>
+                          </TableCell>
+                          <TableCell className="px-4 py-3 tabular-nums text-nk-text-muted">
+                            {new Date(b.createdAt).toLocaleDateString(dateLocale, {
+                              day: "numeric",
+                              month: "short",
+                              year: "numeric",
+                            })}
+                          </TableCell>
+                          <TableCell className="px-4 py-3">{statusBadge(b, tr, isEn)}</TableCell>
+                          <TableCell className="px-4 py-3">
+                            {b.status === "pending" ? (
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  type="button"
+                                  variant="success"
+                                  size="sm"
+                                  disabled={actionLoading === b.id}
+                                  onClick={() => handleApprove(b)}
+                                >
+                                  {actionLoading === b.id && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
+                                  {to("approve")}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="destructive"
+                                  size="sm"
+                                  disabled={actionLoading === b.id}
+                                  onClick={() => setRejectTarget(b)}
+                                >
+                                  {to("reject")}
+                                </Button>
+                              </div>
+                            ) : needsOwnerTerminationReview(b) ? (
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  type="button"
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => setTermReviewTarget(b)}
+                                >
+                                  {isEn ? "Review Stop Req." : "Tinjau Berhenti Sewa"}
+                                </Button>
+                                <Button type="button" variant="outline" size="sm" onClick={() => setDetail(b)}>
+                                  {t("viewDetail")}
+                                </Button>
+                              </div>
+                            ) : needsOwnerCheckoutReview(b) ? (
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  type="button"
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => setCheckoutTarget(b)}
+                                >
+                                  {isEn ? "Inspect & Check-Out" : "Inspeksi & Check-Out"}
+                                </Button>
+                                <Button type="button" variant="outline" size="sm" onClick={() => setDetail(b)}>
+                                  {t("viewDetail")}
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button type="button" variant="outline" size="sm" onClick={() => setDetail(b)}>
+                                {t("viewDetail")}
+                              </Button>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
 
-            {/* Mobile Card List */}
-            <div className="flex flex-col gap-3 lg:hidden">
-              {filtered.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-nk-border bg-nk-surface/60 p-10 text-center text-xs text-nk-text-muted">
-                  {isEn ? "No booking applications yet." : "Tidak ada pengajuan sewa."}
-                </div>
-              ) : (
-                filtered.map((b) => (
-                  <article
-                    key={b.id}
-                    className="rounded-xl border border-[#E5E4DE] bg-nk-surface p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-nk-text">{b.applicantName}</p>
-                        <p className="truncate text-xs text-nk-text-muted">
-                          {b.propertyName} · {b.roomType} ({b.roomNumber})
-                        </p>
-                        <p className="mt-0.5 font-mono text-[11px] tabular-nums text-nk-text-muted">
-                          {b.code || b.id}
-                        </p>
-                        <p className="mt-0.5 text-xs tabular-nums text-nk-text-muted">
-                          {new Date(b.createdAt).toLocaleDateString(dateLocale, {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                          })}
-                        </p>
+              {/* Mobile Card List */}
+              <div className="divide-y divide-[#F1EFE9] lg:hidden">
+                {filtered.length === 0 ? (
+                  <div className="px-6 py-12 text-center text-xs text-nk-text-muted">
+                    <p className="font-medium text-nk-text">
+                      {search || filter !== "all"
+                        ? isEn
+                          ? "No matching bookings found."
+                          : "Tidak ada booking yang cocok dengan filter."
+                        : isEn
+                          ? "No booking applications yet."
+                          : "Tidak ada pengajuan sewa."}
+                    </p>
+                    {(search || filter !== "all") && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="mt-3"
+                        onClick={() => {
+                          setSearch("");
+                          setFilter("all");
+                        }}
+                      >
+                        {isEn ? "Reset Filters" : "Atur Ulang Filter"}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  filtered.map((b) => (
+                    <article key={b.id} className="p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-nk-text">{b.applicantName}</p>
+                          <p className="truncate text-xs text-nk-text-muted">
+                            {b.propertyName} · {b.roomType} ({b.roomNumber})
+                          </p>
+                          <p className="mt-0.5 font-mono text-[11px] tabular-nums text-nk-text-muted">
+                            {b.code || b.id}
+                          </p>
+                          <p className="mt-0.5 text-xs tabular-nums text-nk-text-muted">
+                            {new Date(b.createdAt).toLocaleDateString(dateLocale, {
+                              day: "numeric",
+                              month: "short",
+                              year: "numeric",
+                            })}
+                          </p>
+                        </div>
+                        {statusBadge(b, tr, isEn)}
                       </div>
-                      {statusBadge(b, tr, isEn)}
-                    </div>
-                    <div className="mt-3 flex gap-2">
-                      {b.status === "pending" ? (
-                        <>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {b.status === "pending" ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="success"
+                              size="sm"
+                              disabled={actionLoading === b.id}
+                              onClick={() => handleApprove(b)}
+                              className="flex-1"
+                            >
+                              {actionLoading === b.id && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
+                              {to("approve")}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              size="sm"
+                              disabled={actionLoading === b.id}
+                              onClick={() => setRejectTarget(b)}
+                              className="flex-1"
+                            >
+                              {to("reject")}
+                            </Button>
+                          </>
+                        ) : needsOwnerTerminationReview(b) ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              onClick={() => setTermReviewTarget(b)}
+                              className="flex-1"
+                            >
+                              {isEn ? "Review Stop Req." : "Tinjau Berhenti Sewa"}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setDetail(b)}
+                              className="flex-1"
+                            >
+                              {t("viewDetail")}
+                            </Button>
+                          </>
+                        ) : needsOwnerCheckoutReview(b) ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              onClick={() => setCheckoutTarget(b)}
+                              className="flex-1"
+                            >
+                              {isEn ? "Inspect & Check-Out" : "Inspeksi & Check-Out"}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setDetail(b)}
+                              className="flex-1"
+                            >
+                              {t("viewDetail")}
+                            </Button>
+                          </>
+                        ) : (
                           <Button
                             type="button"
-                            variant="success"
+                            variant="outline"
                             size="sm"
-                            disabled={actionLoading === b.id}
-                            onClick={() => handleApprove(b)}
-                            className="flex-1"
+                            onClick={() => setDetail(b)}
+                            className="w-full"
                           >
-                            {actionLoading === b.id && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
-                            {to("approve")}
+                            {t("viewDetail")}
                           </Button>
-                          <Button
-                            type="button"
-                            variant="destructive"
-                            size="sm"
-                            disabled={actionLoading === b.id}
-                            onClick={() => setRejectTarget(b)}
-                            className="flex-1"
-                          >
-                            {to("reject")}
-                          </Button>
-                        </>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setDetail(b)}
-                          className="w-full"
-                        >
-                          {t("viewDetail")}
-                        </Button>
-                      )}
-                    </div>
-                  </article>
-                ))
-              )}
-            </div>
-          </Tabs>
+                        )}
+                      </div>
+                    </article>
+                  ))
+                )}
+              </div>
+            </section>
+          </div>
         )}
       </div>
 
@@ -1138,7 +1363,6 @@ export default function OwnerBookingsPage() {
                               disabled={actionLoading === detail.id}
                               onClick={() => {
                                 setTermRejectTarget(detail);
-                                setTermRejectReason("");
                               }}
                             >
                               {to("reject")}
@@ -1290,6 +1514,25 @@ export default function OwnerBookingsPage() {
         </DialogContent>
       </Dialog>
 
+      {termReviewTarget && (
+        <TerminationReviewDialog
+          open
+          onOpenChange={(o) => !o && setTermReviewTarget(null)}
+          isEn={isEn}
+          rolePerspective="owner"
+          subtitle={`${termReviewTarget.applicantName} · ${termReviewTarget.propertyName} (${termReviewTarget.roomNumber}) · #${termReviewTarget.code || termReviewTarget.id}`}
+          reason={termReviewTarget.terminationReason}
+          refundAmount={termReviewTarget.terminationRefundAmount}
+          isLoading={actionLoading === termReviewTarget.id}
+          onApprove={() => handleConfirmTermination(termReviewTarget.id, "APPROVE")}
+          onOpenReject={() => {
+            const target = termReviewTarget;
+            setTermReviewTarget(null);
+            setTermRejectTarget(target);
+          }}
+        />
+      )}
+
       {/* Modal Reject */}
       <Dialog open={rejectTarget !== null} onOpenChange={(o) => !o && setRejectTarget(null)}>
         <DialogContent className="max-w-sm">
@@ -1404,59 +1647,21 @@ export default function OwnerBookingsPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Modal Tolak Permohonan Berhenti Sewa */}
-      <Dialog open={termRejectTarget !== null} onOpenChange={(o) => !o && setTermRejectTarget(null)}>
-        <DialogContent className="max-w-sm">
-          {termRejectTarget && (
-            <>
-              <DialogHeader>
-                <DialogTitle>{isEn ? "Reject Early Termination" : "Tolak Berhenti Sewa Dini"}</DialogTitle>
-                <DialogDescription className="font-mono text-xs tabular-nums">
-                  {termRejectTarget.applicantName} · #{termRejectTarget.code || termRejectTarget.id}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="mt-2 space-y-1.5">
-                <Label htmlFor="term-reject-reason" className="text-xs font-medium text-nk-text">
-                  {isEn ? "Rejection Reason (Optional)" : "Alasan Penolakan (Opsional)"}
-                </Label>
-                <Textarea
-                  id="term-reject-reason"
-                  rows={3}
-                  value={termRejectReason}
-                  onChange={(e) => setTermRejectReason(e.target.value)}
-                  placeholder={
-                    isEn
-                      ? "e.g. Minimum 14 days prior notice is required per contract."
-                      : "Contoh: Sesuai kesepakatan kontrak, pemberitahuan minimal 14 hari sebelumnya."
-                  }
-                  className="resize-none bg-nk-surface text-xs"
-                />
-              </div>
-              <DialogFooter className="mt-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setTermRejectTarget(null)}
-                >
-                  {isEn ? "Cancel" : "Batal"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  disabled={actionLoading === termRejectTarget.id}
-                  onClick={() => handleConfirmTermination(termRejectTarget.id, "REJECT", termRejectReason)}
-                  className="bg-[#9C3B32] hover:bg-[#7F2F28]"
-                >
-                  {actionLoading === termRejectTarget.id && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
-                  {isEn ? "Confirm Rejection" : "Konfirmasi Tolak"}
-                </Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+      {termRejectTarget && (
+        <TerminationRejectDialog
+          open
+          onOpenChange={(o) => !o && setTermRejectTarget(null)}
+          isEn={isEn}
+          subtitle={`${termRejectTarget.applicantName} · #${termRejectTarget.code || termRejectTarget.id}`}
+          placeholder={
+            isEn
+              ? "e.g. Minimum 14 days prior notice is required per contract."
+              : "Contoh: Sesuai kesepakatan kontrak, pemberitahuan minimal 14 hari sebelumnya."
+          }
+          isLoading={actionLoading === termRejectTarget.id}
+          onConfirm={(reason) => handleConfirmTermination(termRejectTarget.id, "REJECT", reason)}
+        />
+      )}
 
       {/* Modal Batalkan Booking Sebelum Bayar */}
       <Dialog open={cancelTarget !== null} onOpenChange={(o) => !o && setCancelTarget(null)}>

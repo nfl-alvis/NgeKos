@@ -176,8 +176,19 @@ export interface NotificationItem {
   linkUrl: string;
 }
 
-export type MessageChannel = "telegram" | "email";
-export type MessageStatus = "sending" | "sent" | "delivered" | "read";
+export type MessageChannel = "telegram" | "email" | "in_app";
+export type MessageStatus = "sending" | "sent" | "delivered" | "read" | "failed";
+
+export interface ConversationMessage {
+  id: string;
+  from: "owner" | "contact";
+  isMe?: boolean;
+  text: string;
+  at: string;
+  channel: MessageChannel;
+  status?: MessageStatus;
+  readAt?: string | null;
+}
 
 export interface Conversation {
   id: string;
@@ -187,15 +198,7 @@ export interface Conversation {
   unread: number;
   propertyName?: string;
   propertySlug?: string;
-  messages: {
-    id: string;
-    from: "owner" | "contact";
-    text: string;
-    at: string;
-    channel: MessageChannel;
-    status?: MessageStatus;
-    readAt?: string | null;
-  }[];
+  messages: ConversationMessage[];
 }
 
 export interface SubscriptionPlan {

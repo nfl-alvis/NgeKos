@@ -13,12 +13,17 @@ import {
   Clock,
   Download,
   KeyRound,
+  Loader2,
   LogIn,
   LogOut,
   RefreshCw,
 } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { StatusBadge } from "@/components/StatusBadge";
+import {
+  TerminationRejectDialog,
+  confirmTerminationApi,
+} from "@/components/TerminationReviewDialogs";
 import { formatIDR, cn } from "@/lib/utils";
 import UserDashboardShell from "@/components/dashboard/UserDashboardShell";
 import { DashSection } from "@/components/dashboard/DashSection";
@@ -145,6 +150,7 @@ export default function TenantContractPage() {
   const [terminationReason, setTerminationReason] = useState("");
   const [isSubmittingTermination, setIsSubmittingTermination] = useState(false);
   const [isConfirmingTermination, setIsConfirmingTermination] = useState(false);
+  const [termRejectOpen, setTermRejectOpen] = useState(false);
 
   // Lease Extension state
   const [extendOpen, setExtendOpen] = useState(false);
@@ -153,14 +159,13 @@ export default function TenantContractPage() {
   const [isSubmittingExtend, setIsSubmittingExtend] = useState(false);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("action") === "extend") {
-        setExtendOpen(true);
-      } else if (params.get("action") === "checkout") {
-        setCheckOutOpen(true);
-      }
-    }
+    if (typeof window === "undefined") return;
+    const action = new URLSearchParams(window.location.search).get("action");
+    if (action !== "extend" && action !== "checkout") return;
+    queueMicrotask(() => {
+      if (action === "extend") setExtendOpen(true);
+      else if (action === "checkout") setCheckOutOpen(true);
+    });
   }, []);
 
   const handleRefresh = useCallback(() => {
@@ -277,31 +282,32 @@ export default function TenantContractPage() {
     }
   };
 
-  const handleTerminationConfirm = async (action: "APPROVE" | "REJECT") => {
+  const handleTerminationConfirm = async (
+    action: "APPROVE" | "REJECT",
+    rejectionReason?: string
+  ) => {
     if (!activeBooking) return;
     setIsConfirmingTermination(true);
     try {
-      const res = await fetch(`/api/bookings/${activeBooking.id}/terminate-confirm`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error?.message || data?.message || "Gagal memproses permohonan");
-      }
+      await confirmTerminationApi(activeBooking.id, action, rejectionReason);
       const msg =
         action === "APPROVE"
-          ? (locale === "id"
-              ? "Penghentian sewa disetujui! Dana refund telah dikreditkan ke saldo dompet Anda."
-              : "Termination approved! Refund has been credited to your wallet balance.")
-          : (locale === "id"
-              ? "Permohonan penghentian sewa ditolak."
-              : "Termination request rejected.");
+          ? locale === "id"
+            ? "Penghentian sewa disetujui! Dana refund telah dikreditkan ke saldo dompet Anda."
+            : "Termination approved! Refund has been credited to your wallet balance."
+          : locale === "id"
+            ? "Permohonan penghentian sewa ditolak."
+            : "Termination request rejected.";
       toast.success(msg);
+      setTermRejectOpen(false);
       handleRefresh();
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : "Terjadi kesalahan saat memproses permohonan.";
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : locale === "id"
+            ? "Terjadi kesalahan saat memproses permohonan."
+            : "Failed to process termination request.";
       toast.error(errMsg);
     } finally {
       setIsConfirmingTermination(false);
@@ -787,51 +793,70 @@ export default function TenantContractPage() {
 
                         {/* Mutual Termination Status Banner */}
                         {activeBooking.terminationStatus === "REQUESTED" && (
-                          <div className="mt-3 p-3 bg-amber-50 border border-amber-200 text-xs">
+                          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs">
                             {activeBooking.terminationRequestedBy === "TENANT" ? (
                               <div>
-                                <div className="font-semibold text-amber-900 flex items-center gap-1.5">
-                                  <Clock className="w-3.5 h-3.5 text-amber-600" />
-                                  Permohonan Berhenti Sewa Menunggu Konfirmasi Pemilik
+                                <div className="flex items-center gap-1.5 font-semibold text-amber-900">
+                                  <Clock className="size-3.5 text-amber-600" />
+                                  {locale === "id"
+                                    ? "Permohonan Berhenti Sewa Menunggu Konfirmasi Pemilik"
+                                    : "Early Termination Awaiting Owner Confirmation"}
                                 </div>
-                                <p className="text-neutral-600 mt-1">Alasan: {activeBooking.terminationReason}</p>
-                                <p className="text-neutral-700 font-medium mt-1">
-                                  Estimasi refund sisa sewa & deposit:{" "}
+                                <p className="mt-1 text-neutral-600">
+                                  {locale === "id" ? "Alasan:" : "Reason:"} {activeBooking.terminationReason || "-"}
+                                </p>
+                                <p className="mt-1 font-medium text-neutral-700">
+                                  {locale === "id"
+                                    ? "Estimasi refund sisa sewa & deposit: "
+                                    : "Estimated prorated rent & deposit refund: "}
                                   <span className="font-bold text-emerald-700">
                                     {formatIDR(activeBooking.terminationRefundAmount || 0)}
                                   </span>{" "}
-                                  (otomatis masuk ke dompet Anda jika disetujui).
+                                  {locale === "id"
+                                    ? "(otomatis masuk ke dompet Anda jika disetujui)."
+                                    : "(credited automatically to your wallet upon approval)."}
                                 </p>
                               </div>
                             ) : (
                               <div>
                                 <div className="font-semibold text-amber-900">
-                                  Pemilik Kos Mengajukan Penghentian Sewa Lebih Awal
+                                  {locale === "id"
+                                    ? "Pemilik Kos Mengajukan Penghentian Sewa Lebih Awal"
+                                    : "Owner Requested Early Lease Termination"}
                                 </div>
-                                <p className="text-neutral-600 mt-1">Alasan: {activeBooking.terminationReason}</p>
-                                <p className="text-neutral-700 font-medium mt-1">
-                                  Sisa sewa dihitung prorata harian bersih + deposit sebesar{" "}
+                                <p className="mt-1 text-neutral-600">
+                                  {locale === "id" ? "Alasan:" : "Reason:"} {activeBooking.terminationReason || "-"}
+                                </p>
+                                <p className="mt-1 font-medium text-neutral-700">
+                                  {locale === "id"
+                                    ? "Sisa sewa dihitung prorata harian bersih + deposit sebesar "
+                                    : "Prorated remaining rent + deposit refund of "}
                                   <span className="font-bold text-emerald-700">
                                     {formatIDR(activeBooking.terminationRefundAmount || 0)}
                                   </span>{" "}
-                                  akan langsung cair ke Saldo Dompet Anda.
+                                  {locale === "id"
+                                    ? "akan langsung cair ke Saldo Dompet Anda."
+                                    : "will be credited directly to your Wallet balance."}
                                 </p>
-                                <div className="mt-3 flex gap-2">
+                                <div className="mt-3 flex flex-wrap gap-2">
                                   <button
                                     type="button"
                                     onClick={() => handleTerminationConfirm("APPROVE")}
                                     disabled={isConfirmingTermination}
-                                    className="px-3 py-1 bg-emerald-600 text-white font-semibold text-xs hover:bg-emerald-700 disabled:opacity-50"
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2F6B3C] px-3.5 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                                   >
-                                    Setujui & Terima Refund
+                                    {isConfirmingTermination && (
+                                      <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                                    )}
+                                    {locale === "id" ? "Setujui & Terima Refund" : "Approve & Receive Refund"}
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => handleTerminationConfirm("REJECT")}
+                                    onClick={() => setTermRejectOpen(true)}
                                     disabled={isConfirmingTermination}
-                                    className="px-3 py-1 border border-neutral-300 bg-white text-xs font-semibold hover:bg-neutral-50 disabled:opacity-50"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E4DE] bg-white px-3.5 py-2 text-xs font-semibold text-nk-text transition-colors hover:bg-nk-warm disabled:opacity-50"
                                   >
-                                    Tolak Penghentian
+                                    {locale === "id" ? "Tolak Penghentian" : "Reject Termination"}
                                   </button>
                                 </div>
                               </div>
@@ -1326,6 +1351,26 @@ export default function TenantContractPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {activeBooking && (
+        <TerminationRejectDialog
+          open={termRejectOpen}
+          onOpenChange={setTermRejectOpen}
+          isEn={locale === "en"}
+          subtitle={
+            activeBooking.property?.name
+              ? `${activeBooking.property.name} · #${activeBooking.code || activeBooking.id}`
+              : `#${activeBooking.code || activeBooking.id}`
+          }
+          placeholder={
+            locale === "en"
+              ? "e.g. I would like to complete the agreed lease period."
+              : "Contoh: Saya ingin menyelesaikan masa sewa sesuai kesepakatan awal."
+          }
+          isLoading={isConfirmingTermination}
+          onConfirm={(reason) => handleTerminationConfirm("REJECT", reason)}
+        />
+      )}
 
       {/* Extend Lease Dialog with Rollover Deposit */}
       <Dialog open={extendOpen} onOpenChange={setExtendOpen}>

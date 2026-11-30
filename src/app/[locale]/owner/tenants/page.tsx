@@ -22,8 +22,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { AlertCircle, RefreshCw, Users } from "lucide-react";
-import type { Tenant } from "@/lib/data/types";
+import { AlertCircle, AlertTriangle, Loader2, RefreshCw, Users } from "lucide-react";
+import { toast } from "@/hooks/use-toast";
+import {
+  TerminationRejectDialog,
+  TerminationReviewDialog,
+  confirmTerminationApi,
+} from "@/components/TerminationReviewDialogs";
+import { needsOwnerTerminationReview } from "@/lib/owner-bookings";
+import type { Booking, Tenant } from "@/lib/data/types";
 import { cn, formatIDR } from "@/lib/utils";
 import { getLeaseExpirationInfo } from "@/server/lease-extension-policy";
 
@@ -31,6 +38,18 @@ interface OwnerTenantRow extends Tenant {
   terminationStatus?: string | null;
   terminationRequestedBy?: string | null;
   terminationReason?: string | null;
+  terminationRefundAmount?: number | null;
+}
+
+function needsTenantRowTerminationReview(tn: OwnerTenantRow): boolean {
+  return (
+    Boolean(tn.bookingId) &&
+    needsOwnerTerminationReview({
+      status: "active",
+      terminationStatus: tn.terminationStatus as Booking["terminationStatus"],
+      terminationRequestedBy: tn.terminationRequestedBy as Booking["terminationRequestedBy"],
+    })
+  );
 }
 
 interface TenantInvoiceDto {
@@ -64,6 +83,7 @@ interface TenantBookingDto {
   terminationStatus?: string | null;
   terminationRequestedBy?: string | null;
   terminationReason?: string | null;
+  terminationRefundAmount?: number | string | null;
 }
 
 interface TenantPropertyOption {
@@ -154,6 +174,7 @@ async function fetchTenantsPayload(isEn: boolean, signal?: AbortSignal): Promise
           terminationStatus: b.terminationStatus || "NONE",
           terminationRequestedBy: b.terminationRequestedBy || null,
           terminationReason: b.terminationReason || null,
+          terminationRefundAmount: b.terminationRefundAmount ? Number(b.terminationRefundAmount) : null,
         };
       });
     }
@@ -205,6 +226,9 @@ export default function OwnerTenantsPage() {
   const [filter, setFilter] = useState<string>("all");
   const [leaseFilter, setLeaseFilter] = useState<"all" | "h30" | "h7">("all");
   const [detail, setDetail] = useState<OwnerTenantRow | null>(null);
+  const [termActionLoading, setTermActionLoading] = useState<string | null>(null);
+  const [termReviewTarget, setTermReviewTarget] = useState<OwnerTenantRow | null>(null);
+  const [termRejectTarget, setTermRejectTarget] = useState<OwnerTenantRow | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -241,6 +265,39 @@ export default function OwnerTenantsPage() {
       .catch(() => setLoadError(true))
       .finally(() => setIsRefreshing(false));
   };
+
+  const handleConfirmTermination = async (
+    bookingId: string,
+    action: "APPROVE" | "REJECT",
+    rejectionReason?: string
+  ) => {
+    setTermActionLoading(bookingId);
+    try {
+      await confirmTerminationApi(bookingId, action, rejectionReason);
+      toast.success(
+        action === "APPROVE"
+          ? isEn
+            ? "Early termination approved! Room is available again and refund was credited to tenant wallet."
+            : "Penghentian sewa disetujui! Kamar kembali tersedia dan refund dikreditkan ke dompet penyewa."
+          : isEn
+            ? "Early termination request rejected."
+            : "Permohonan berhenti sewa ditolak."
+      );
+      setDetail(null);
+      setTermReviewTarget(null);
+      setTermRejectTarget(null);
+      handleRetry();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : isEn ? "An error occurred" : "Terjadi kesalahan");
+    } finally {
+      setTermActionLoading(null);
+    }
+  };
+
+  const pendingTerminationTenants = useMemo(
+    () => tenantsList.filter(needsTenantRowTerminationReview),
+    [tenantsList]
+  );
 
   const expiringH30Count = useMemo(
     () => tenantsList.filter((tn) => tn.leaseExpiringStatus === "EXPIRING_H30").length,
@@ -370,6 +427,38 @@ export default function OwnerTenantsPage() {
           <TenantsSkeleton />
         ) : (
           <>
+            {pendingTerminationTenants.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EAD9A8] bg-[#FBF3DC] px-4 py-3 text-xs text-[#6B4E14]">
+                <div className="flex items-start gap-2.5 sm:items-center">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-[#8A6A1F] sm:mt-0" aria-hidden="true" />
+                  <div>
+                    <p className="font-semibold text-[#5C410C]">
+                      {isEn
+                        ? `${pendingTerminationTenants.length} tenant(s) awaiting early stop confirmation`
+                        : `${pendingTerminationTenants.length} penyewa menunggu persetujuan berhenti kos`}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#7A5D1E]">
+                      {pendingTerminationTenants
+                        .slice(0, 2)
+                        .map((tn) => `${tn.name} (${tn.roomNumber})`)
+                        .join(", ")}
+                      {pendingTerminationTenants.length > 2
+                        ? ` +${pendingTerminationTenants.length - 2}`
+                        : ""}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setTermReviewTarget(pendingTerminationTenants[0])}
+                >
+                  {isEn ? "Review Now" : "Tinjau Sekarang"}
+                </Button>
+              </div>
+            )}
+
             {/* Interactive Lease Status Filter Strip */}
             <section
               aria-label={isEn ? "Filter by lease expiration" : "Filter masa sewa"}
@@ -539,9 +628,20 @@ export default function OwnerTenantsPage() {
                         </TableCell>
                         <TableCell className="px-4 py-3">{payBadge(tn.paymentStatus)}</TableCell>
                         <TableCell className="px-4 py-3">
-                          <Button type="button" variant="outline" size="sm" onClick={() => setDetail(tn)}>
-                            {t("viewDetail")}
-                          </Button>
+                          {needsTenantRowTerminationReview(tn) ? (
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              onClick={() => setTermReviewTarget(tn)}
+                            >
+                              {isEn ? "Review Stop Req." : "Tinjau Berhenti Sewa"}
+                            </Button>
+                          ) : (
+                            <Button type="button" variant="outline" size="sm" onClick={() => setDetail(tn)}>
+                              {t("viewDetail")}
+                            </Button>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))
@@ -597,12 +697,18 @@ export default function OwnerTenantsPage() {
                     </div>
                     <Button
                       type="button"
-                      variant="outline"
+                      variant={needsTenantRowTerminationReview(tn) ? "primary" : "outline"}
                       size="sm"
-                      onClick={() => setDetail(tn)}
+                      onClick={() =>
+                        needsTenantRowTerminationReview(tn) ? setTermReviewTarget(tn) : setDetail(tn)
+                      }
                       className="mt-3 w-full"
                     >
-                      {t("viewDetail")}
+                      {needsTenantRowTerminationReview(tn)
+                        ? isEn
+                          ? "Review Stop Req."
+                          : "Tinjau Berhenti Sewa"
+                        : t("viewDetail")}
                     </Button>
                   </article>
                 ))
@@ -756,6 +862,47 @@ export default function OwnerTenantsPage() {
                 )}
               </div>
 
+              {needsTenantRowTerminationReview(detail) && detail.bookingId && (
+                  <div className="mt-4 rounded-xl border border-[#EAD9A8] bg-[#FBF3DC] p-3.5 text-xs">
+                    <p className="font-semibold text-[#8A6A1F]">
+                      {isEn
+                        ? "Tenant Requested Early Lease Termination"
+                        : "Penyewa Mengajukan Permohonan Berhenti Sewa"}
+                    </p>
+                    <p className="mt-1 text-nk-text-muted">
+                      {isEn ? "Estimated prorated refund + deposit: " : "Estimasi refund prorata + deposit: "}
+                      <span className="font-semibold tabular-nums text-[#2F6B3C]">
+                        {formatIDR(detail.terminationRefundAmount || 0)}
+                      </span>
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="success"
+                        size="sm"
+                        disabled={termActionLoading === detail.bookingId}
+                        onClick={() => handleConfirmTermination(detail.bookingId!, "APPROVE")}
+                      >
+                        {termActionLoading === detail.bookingId && (
+                          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                        )}
+                        {isEn ? "Approve Termination" : "Setujui Berhenti Sewa"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        disabled={termActionLoading === detail.bookingId}
+                        onClick={() => {
+                          setTermRejectTarget(detail);
+                        }}
+                      >
+                        {isEn ? "Reject" : "Tolak"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
               <div className="mt-4 flex flex-col gap-2">
                 {detail.bookingId && !detail.checkedInAt && (
                   <Button
@@ -792,6 +939,41 @@ export default function OwnerTenantsPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      {termReviewTarget && termReviewTarget.bookingId && (
+        <TerminationReviewDialog
+          open
+          onOpenChange={(o) => !o && setTermReviewTarget(null)}
+          isEn={isEn}
+          rolePerspective="owner"
+          subtitle={`${termReviewTarget.name} · ${termReviewTarget.propertyName} (${termReviewTarget.roomNumber})`}
+          reason={termReviewTarget.terminationReason}
+          refundAmount={termReviewTarget.terminationRefundAmount}
+          isLoading={termActionLoading === termReviewTarget.bookingId}
+          onApprove={() => handleConfirmTermination(termReviewTarget.bookingId!, "APPROVE")}
+          onOpenReject={() => {
+            const target = termReviewTarget;
+            setTermReviewTarget(null);
+            setTermRejectTarget(target);
+          }}
+        />
+      )}
+
+      {termRejectTarget && termRejectTarget.bookingId && (
+        <TerminationRejectDialog
+          open
+          onOpenChange={(o) => !o && setTermRejectTarget(null)}
+          isEn={isEn}
+          subtitle={`${termRejectTarget.name} · ${termRejectTarget.propertyName} (${termRejectTarget.roomNumber})`}
+          placeholder={
+            isEn
+              ? "e.g. Minimum 14 days prior notice required."
+              : "Contoh: Sesuai kesepakatan kontrak, pemberitahuan minimal 14 hari sebelumnya."
+          }
+          isLoading={termActionLoading === termRejectTarget.bookingId}
+          onConfirm={(reason) => handleConfirmTermination(termRejectTarget.bookingId!, "REJECT", reason)}
+        />
+      )}
     </DashboardShell>
   );
 }

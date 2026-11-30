@@ -1,13 +1,25 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale } from "next-intl";
 import { Link, useRouter } from "@/i18n/navigation";
 import type { Booking, BookingStatus } from "@/lib/data/types";
 import { formatIDR, cn } from "@/lib/utils";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import { getKosImage } from "@/lib/kosImages";
+import { needsTenantTerminationReview } from "@/lib/owner-bookings";
+import {
+  TerminationRejectDialog,
+  TerminationReviewDialog,
+  confirmTerminationApi,
+} from "@/components/TerminationReviewDialogs";
 import { toast } from "@/hooks/use-toast";
 import {
   Calendar,
@@ -16,7 +28,7 @@ import {
   MapPin,
   Clock,
   CheckCircle2,
-  AlertCircle,
+  AlertTriangle,
   XCircle,
   Copy,
   Check,
@@ -25,13 +37,37 @@ import {
   Search,
   Building2,
   ArrowRight,
-  ShieldCheck,
-  Receipt,
   KeyRound,
+  Loader2,
   User,
   Phone,
   Mail,
 } from "lucide-react";
+
+interface ApplicantBookingDto {
+  id: string;
+  code?: string | null;
+  status: string;
+  startDate?: string | null;
+  createdAt?: string | null;
+  approvedAt?: string | null;
+  updatedAt?: string | null;
+  propertyId?: string | null;
+  property?: { slug?: string | null; name?: string | null; city?: string | null } | null;
+  roomTypeId?: string | null;
+  roomType?: { name?: string | null; pricePerMonth?: number | string | null } | null;
+  roomUnitId?: string | null;
+  roomUnit?: { number?: string | null } | null;
+  applicant?: { fullName?: string | null; phone?: string | null; email?: string | null } | null;
+  depositSnapshot?: number | string | null;
+  monthlyPriceSnapshot?: number | string | null;
+  checkedInAt?: string | null;
+  checkedOutAt?: string | null;
+  terminationStatus?: string | null;
+  terminationRequestedBy?: string | null;
+  terminationReason?: string | null;
+  terminationRefundAmount?: number | string | null;
+}
 
 function useCountdown(deadlineMin: number) {
   const [left, setLeft] = useState(deadlineMin * 60);
@@ -44,7 +80,7 @@ function useCountdown(deadlineMin: number) {
   return `${mm}:${ss}`;
 }
 
-function mapDbBooking(b: any): Booking {
+function mapDbBooking(b: ApplicantBookingDto): Booking {
   const statusMap: Record<string, BookingStatus> = {
     PENDING: "pending",
     APPROVED_AWAITING_PAYMENT: "approved-awaiting-payment",
@@ -75,6 +111,10 @@ function mapDbBooking(b: any): Booking {
     monthlyPrice: Number(b.monthlyPriceSnapshot || b.roomType?.pricePerMonth || 0),
     checkedInAt: b.checkedInAt || null,
     checkedOutAt: b.checkedOutAt || null,
+    terminationStatus: b.terminationStatus || "NONE",
+    terminationRequestedBy: b.terminationRequestedBy || null,
+    terminationReason: b.terminationReason || null,
+    terminationRefundAmount: b.terminationRefundAmount ? Number(b.terminationRefundAmount) : null,
     timeline: [
       { at: typeof b.createdAt === "string" ? b.createdAt.slice(0, 10) : "", stage: "diajukan" },
       ...(b.status === "APPROVED_AWAITING_PAYMENT" || b.status === "ACTIVE"
@@ -89,7 +129,6 @@ function mapDbBooking(b: any): Booking {
 }
 
 export default function BookingList() {
-  const t = useTranslations("myBookings");
   const locale = useLocale();
   const router = useRouter();
 
@@ -101,6 +140,56 @@ export default function BookingList() {
   const [tab, setTab] = useState<"all" | "pending" | "awaiting" | "active" | "history">("all");
   const [search, setSearch] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [termReviewTarget, setTermReviewTarget] = useState<Booking | null>(null);
+  const [termRejectTarget, setTermRejectTarget] = useState<Booking | null>(null);
+  const [isConfirmingTerm, setIsConfirmingTerm] = useState(false);
+
+  const isEn = locale === "en";
+
+  const refreshApplicantBookings = () => {
+    fetch("/api/bookings?as=applicant")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        const rawList = Array.isArray(json?.data)
+          ? json.data
+          : Array.isArray(json?.data?.items)
+          ? json.data.items
+          : null;
+        if (rawList) {
+          setItems(rawList.map(mapDbBooking));
+        }
+      })
+      .catch(() => {});
+  };
+
+  const handleConfirmTermination = async (
+    bookingId: string,
+    action: "APPROVE" | "REJECT",
+    rejectionReason?: string
+  ) => {
+    if (isConfirmingTerm) return;
+    setIsConfirmingTerm(true);
+    try {
+      await confirmTerminationApi(bookingId, action, rejectionReason);
+      toast.success(
+        action === "APPROVE"
+          ? isEn
+            ? "Early termination approved! Prorated refund has been credited to your wallet."
+            : "Penghentian sewa disetujui! Dana refund telah masuk ke Saldo Dompet Anda."
+          : isEn
+            ? "Termination request rejected."
+            : "Permohonan penghentian sewa ditolak."
+      );
+      setTermReviewTarget(null);
+      setTermRejectTarget(null);
+      setSelectedBooking(null);
+      refreshApplicantBookings();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : isEn ? "An error occurred" : "Terjadi kesalahan");
+    } finally {
+      setIsConfirmingTerm(false);
+    }
+  };
 
   const handleCancelBooking = async () => {
     if (!cancelTarget || isCancelling) return;
@@ -136,21 +225,13 @@ export default function BookingList() {
     }
   };
 
+  const pendingTerminationBookings = useMemo(
+    () => items.filter(needsTenantTerminationReview),
+    [items]
+  );
+
   useEffect(() => {
-    fetch("/api/bookings?as=applicant")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        const rawList = Array.isArray(json?.data)
-          ? json.data
-          : Array.isArray(json?.data?.items)
-          ? json.data.items
-          : null;
-        if (rawList) {
-          const dbItems = rawList.map(mapDbBooking);
-          setItems(dbItems);
-        }
-      })
-      .catch(() => {});
+    refreshApplicantBookings();
   }, []);
 
   const counts = useMemo(() => {
@@ -246,6 +327,38 @@ export default function BookingList() {
 
   return (
     <div className="w-full space-y-6">
+      {pendingTerminationBookings.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EAD9A8] bg-[#FBF3DC] px-4 py-3 text-xs text-[#8A6A1F]"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">
+                {isEn
+                  ? `${pendingTerminationBookings.length} early lease termination request(s) from the kost owner await your approval`
+                  : `${pendingTerminationBookings.length} permohonan berhenti sewa dari pemilik kos menunggu persetujuan Anda`}
+              </p>
+              <p className="mt-0.5 opacity-90">
+                {pendingTerminationBookings
+                  .slice(0, 2)
+                  .map((b) => `${b.propertyName} (#${b.code || b.id})`)
+                  .join(" · ")}
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => setTermReviewTarget(pendingTerminationBookings[0])}
+          >
+            {isEn ? "Review & Approve" : "Tinjau & Setujui"}
+          </Button>
+        </div>
+      )}
+
       {/* Stats Cards Row */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {statCards.map((s) => (
@@ -403,6 +516,7 @@ export default function BookingList() {
               key={booking.id}
               booking={booking}
               onDetail={setSelectedBooking}
+              onReviewTermination={setTermReviewTarget}
               onCancel={(b) => {
                 setCancelTarget(b);
                 setCancelReason("");
@@ -536,6 +650,63 @@ export default function BookingList() {
               </div>
 
               {/* Actions in Dialog */}
+              {selectedBooking.terminationStatus === "REQUESTED" && (
+                <div className="rounded-xl border border-[#EAD9A8] bg-[#FBF3DC] p-3.5 text-xs">
+                  {selectedBooking.terminationRequestedBy === "OWNER" ? (
+                    <>
+                      <p className="font-semibold text-[#8A6A1F]">
+                        {isEn
+                          ? "Owner Requested Early Lease Termination"
+                          : "Pemilik Kos Mengajukan Berhenti Sewa Lebih Awal"}
+                      </p>
+                      <p className="mt-1 text-nk-text-muted">
+                        {isEn ? "Reason:" : "Alasan:"} {selectedBooking.terminationReason || "-"}
+                      </p>
+                      <p className="mt-1 font-medium text-nk-text">
+                        {isEn ? "Estimated prorated refund + deposit:" : "Estimasi refund prorata + deposit:"}{" "}
+                        <span className="font-semibold tabular-nums text-[#2F6B3C]">
+                          {formatIDR(selectedBooking.terminationRefundAmount || 0)}
+                        </span>
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="success"
+                          size="sm"
+                          disabled={isConfirmingTerm}
+                          onClick={() => handleConfirmTermination(selectedBooking.id, "APPROVE")}
+                        >
+                          {isConfirmingTerm && <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />}
+                          {isEn ? "Approve & Receive Refund" : "Setujui & Terima Refund"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isConfirmingTerm}
+                          onClick={() => {
+                            setTermRejectTarget(selectedBooking);
+                          }}
+                        >
+                          {isEn ? "Reject" : "Tolak"}
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-semibold text-[#8A6A1F]">
+                        {isEn
+                          ? "Early Stop Request Awaiting Owner Approval"
+                          : "Permohonan Berhenti Sewa Menunggu Konfirmasi Pemilik"}
+                      </p>
+                      <p className="mt-1 text-nk-text-muted">
+                        {isEn ? "Reason:" : "Alasan:"} {selectedBooking.terminationReason || "-"}
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-col gap-2 pt-2">
                 {selectedBooking.status === "approved-awaiting-payment" && (
                   <button
@@ -649,6 +820,41 @@ export default function BookingList() {
           </DialogContent>
         )}
       </Dialog>
+
+      {termReviewTarget && (
+        <TerminationReviewDialog
+          open
+          onOpenChange={(open) => !open && setTermReviewTarget(null)}
+          isEn={isEn}
+          rolePerspective="tenant"
+          subtitle={`${termReviewTarget.propertyName} · #${termReviewTarget.code || termReviewTarget.id}`}
+          reason={termReviewTarget.terminationReason}
+          refundAmount={termReviewTarget.terminationRefundAmount}
+          isLoading={isConfirmingTerm}
+          onApprove={() => handleConfirmTermination(termReviewTarget.id, "APPROVE")}
+          onOpenReject={() => {
+            const target = termReviewTarget;
+            setTermReviewTarget(null);
+            setTermRejectTarget(target);
+          }}
+        />
+      )}
+
+      {termRejectTarget && (
+        <TerminationRejectDialog
+          open
+          onOpenChange={(open) => !open && setTermRejectTarget(null)}
+          isEn={isEn}
+          subtitle={`${termRejectTarget.propertyName} · #${termRejectTarget.code || termRejectTarget.id}`}
+          placeholder={
+            isEn
+              ? "e.g. I would like to complete the agreed lease period."
+              : "Contoh: Saya ingin menyelesaikan masa sewa sesuai kesepakatan awal."
+          }
+          isLoading={isConfirmingTerm}
+          onConfirm={(reason) => handleConfirmTermination(termRejectTarget.id, "REJECT", reason)}
+        />
+      )}
     </div>
   );
 }
@@ -656,12 +862,14 @@ export default function BookingList() {
 function BookingCardItem({
   booking,
   onDetail,
+  onReviewTermination,
   onCancel,
   copiedId,
   onCopyId,
 }: {
   booking: Booking;
   onDetail: (b: Booking) => void;
+  onReviewTermination: (b: Booking) => void;
   onCancel: (b: Booking) => void;
   copiedId: string | null;
   onCopyId: (id: string) => void;
@@ -760,6 +968,13 @@ function BookingCardItem({
                 ) : (
                   <StatusBadge color="blue">Belum Check-in</StatusBadge>
                 )}
+                {booking.terminationStatus === "REQUESTED" && (
+                  <StatusBadge color="yellow">
+                    {booking.terminationRequestedBy === "OWNER"
+                      ? "Pemilik Minta Berhenti"
+                      : "Minta Berhenti (Tunggu Pemilik)"}
+                  </StatusBadge>
+                )}
               </>
             ) : booking.status === "approved-awaiting-payment" ? (
               <StatusBadge color="yellow">Menunggu Pembayaran</StatusBadge>
@@ -821,6 +1036,16 @@ function BookingCardItem({
             >
               <CreditCard className="size-3.5" />
               <span>Bayar Sekarang</span>
+            </button>
+          )}
+
+          {needsTenantTerminationReview(booking) && (
+            <button
+              type="button"
+              onClick={() => onReviewTermination(booking)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2F6B3C] px-3.5 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 active:scale-[0.99]"
+            >
+              <span>Setujui Berhenti Sewa</span>
             </button>
           )}
 
