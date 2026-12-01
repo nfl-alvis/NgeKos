@@ -222,11 +222,20 @@
     "skip": "Lewati ke konten"
   },
   "notFound": {
-    "eyebrow": "404 - Halaman tidak ditemukan",
-    "title": "Halaman yang kamu cari tidak ada.",
-    "body": "Mungkin alamatnya salah ketik, atau halamannya sudah dipindah. Coba jelajahi kost terverifikasi lewat tombol di bawah.",
-    "ctaPrimary": "Jelajahi kost",
-    "ctaBack": "Ke beranda"
+    "badge": "Kamar 404 — Tidak terdaftar",
+    "title": "Kamar atau halaman ini tidak ada di denah.",
+    "body": "Tautan yang dibuka mungkin keliru, sudah dipindahkan, atau iklan kost tersebut telah ditutup pemiliknya. Telusuri langsung lewat pencarian di bawah.",
+    "searchPlaceholder": "Cari area, kampus, atau nama kost...",
+    "searchButton": "Cari Kost",
+    "quickLabel": "Area dan filter populer",
+    "shortcutLowokwaru": "Lowokwaru",
+    "shortcutKlojen": "Klojen",
+    "shortcutUb": "Dekat UB",
+    "shortcutFemale": "Kost Putri",
+    "ctaPrimary": "Jelajahi semua kost",
+    "ctaBack": "Kembali ke beranda",
+    "spotlightTitle": "Kost terverifikasi yang sedang tersedia",
+    "perMonth": "/bln"
   },
   "why": {
     "heading": "Kenapa NgeKos?",
