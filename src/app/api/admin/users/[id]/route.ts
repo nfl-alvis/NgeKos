@@ -2,6 +2,7 @@ import { z } from "zod";
 import { requireUser } from "@/server/auth";
 import { parseJson, successResponse, withApi, ApiError } from "@/server/http";
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { recordAuditLog } from "@/server/audit-service";
 
 type Context = { params: Promise<{ id: string }> };
@@ -80,7 +81,7 @@ export const PATCH = withApi(async (request: Request, context: Context) => {
     });
 
     return upd;
-  });
+  }, DB_TX_OPTIONS);
 
   return successResponse(updated);
 });

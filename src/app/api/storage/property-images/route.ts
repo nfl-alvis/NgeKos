@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { env } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { createClient } from "@/lib/supabase/server";
 import { requireUser } from "@/server/auth";
 import { ApiError, successResponse, withApi } from "@/server/http";
@@ -35,7 +36,7 @@ export const POST = withApi(async (request: Request) => {
       if (isCover) await tx.propertyImage.updateMany({ where: { propertyId, isCover: true }, data: { isCover: false } });
       const count = await tx.propertyImage.count({ where: { propertyId } });
       return tx.propertyImage.create({ data: { propertyId, storagePath, altText: typeof altText === "string" ? altText.slice(0, 250) : null, isCover, sortOrder: count } });
-    });
+    }, DB_TX_OPTIONS);
     const { data } = supabase.storage.from(env.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET).getPublicUrl(storagePath);
     return successResponse({ ...image, url: data.publicUrl }, { status: 201 });
   } catch (error) {

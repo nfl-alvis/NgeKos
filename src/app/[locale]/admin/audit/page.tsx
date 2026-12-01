@@ -49,6 +49,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import {
+  auditActionToTranslationKey,
+  resolveAuditActionGroup,
+} from "@/lib/admin-audit-format";
 
 export interface FormattedAuditLog {
   id: string;
@@ -73,41 +77,6 @@ interface PaginationMeta {
   limit: number;
   totalPages: number;
 }
-
-const TYPE_GROUP: Record<
-  string,
-  "verification" | "platform" | "account" | "finance" | "moderation" | "notify"
-> = {
-  "verify.approve": "verification",
-  "verify.reject": "verification",
-  "property.disable": "platform",
-  "property.enable": "platform",
-  "property.delete": "platform",
-  "property.update": "platform",
-  "owner.suspend": "account",
-  "owner.reactivate": "account",
-  "user.ban": "account",
-  "user.unban": "account",
-  "user.suspend": "account",
-  "user.update": "account",
-  "refund.approve": "finance",
-  "refund.reject": "finance",
-  "refund.process": "finance",
-  "payout.approve": "finance",
-  "payout.reject": "finance",
-  "report.resolve": "moderation",
-  "report.dismiss": "moderation",
-  "review.hide": "moderation",
-  "review.show": "moderation",
-  "notify.send": "notify",
-  "notify.delete": "notify",
-  "admin.role": "account",
-  "auth.login": "account",
-  "auth.logout": "account",
-  "room.update": "platform",
-  "room.delete": "platform",
-  "booking.transition": "platform",
-};
 
 const GROUP_COLOR: Record<string, StatusColor> = {
   verification: "blue",
@@ -335,15 +304,11 @@ export default function AdminAuditPage() {
   };
 
   const formatActionName = (action: string) => {
-    const pascal = action
-      .split(".")
-      .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
-      .join("");
-    const key = `action${pascal}`;
-    try {
+    const key = auditActionToTranslationKey(action);
+    if (t.has(key as never)) {
       const label = (t as unknown as (k: string) => string)(key);
       if (label && !label.startsWith("admin.audit.")) return label;
-    } catch {}
+    }
     return action;
   };
 
@@ -549,8 +514,7 @@ export default function AdminAuditPage() {
             {/* Mobile cards (<lg) */}
             <div className="divide-y divide-nk-border lg:hidden">
               {logs.map((e) => {
-                const grp =
-                  TYPE_GROUP[e.type] || TYPE_GROUP[e.action] || "account";
+                const grp = resolveAuditActionGroup(e.type || e.action);
                 const color = GROUP_COLOR[grp] || "gray";
                 return (
                   <article key={e.id} className="space-y-2.5 px-4 py-4">
@@ -607,8 +571,7 @@ export default function AdminAuditPage() {
                 </TableHeader>
                 <TableBody>
                   {logs.map((e) => {
-                    const grp =
-                      TYPE_GROUP[e.type] || TYPE_GROUP[e.action] || "account";
+                    const grp = resolveAuditActionGroup(e.type || e.action);
                     const color = GROUP_COLOR[grp] || "gray";
                     return (
                       <TableRow

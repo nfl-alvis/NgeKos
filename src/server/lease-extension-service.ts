@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { ApiError } from "@/server/http";
 import { recordAuditLog } from "@/server/audit-service";
 import { bookingIdentifierWhere } from "@/server/booking-identifier";
@@ -10,7 +11,7 @@ import {
   getLeaseExpirationInfo,
   canExtendLease,
   calculateExtensionInvoice,
-  type LeaseExpirationInfo,
+  type ExtensionInvoiceCalculation,
 } from "@/server/lease-extension-policy";
 import type { BillingCycle } from "@/server/billing-cycle-service";
 import { Prisma, type Profile } from "@prisma/client";
@@ -29,9 +30,16 @@ export interface ExtendLeaseInput {
 }
 
 export interface ExtendLeaseResult {
-  booking: any;
-  invoice: any;
-  calculation: any;
+  booking: Prisma.BookingGetPayload<{
+    include: { property: true; roomType: true; roomUnit: true };
+  }>;
+  invoice: Omit<
+    Prisma.InvoiceGetPayload<{
+      include: { property: { select: { id: true; name: true; slug: true } } };
+    }>,
+    "amount"
+  > & { amount: number };
+  calculation: ExtensionInvoiceCalculation;
   newEndDate: Date;
 }
 
@@ -131,7 +139,9 @@ export async function extendLease({
           bookingId: booking.id,
           tenantId: booking.applicantId,
           propertyId: booking.propertyId,
-          roomUnitId: booking.roomUnitId || (await getFallbackRoomUnitId(tx, booking.propertyId)),
+          roomUnitId:
+            booking.roomUnitId ||
+            (await getFallbackRoomUnitId(tx, booking.propertyId, booking.roomTypeId)),
           startDate: booking.startDate,
           endDate: newEndDate,
           monthlyRent: booking.monthlyPriceSnapshot,
@@ -238,7 +248,7 @@ export async function extendLease({
       calculation: invoiceCalc,
       newEndDate,
     };
-  });
+  }, DB_TX_OPTIONS);
 }
 
 /**
@@ -287,22 +297,53 @@ export async function getExpiringLeases(params: {
     .filter((item) => item.expiration.isExpiringNotice);
 }
 
-async function getFallbackRoomUnitId(tx: Prisma.TransactionClient, propertyId: string): Promise<string> {
+async function getFallbackRoomUnitId(
+  tx: Prisma.TransactionClient,
+  propertyId: string,
+  preferredRoomTypeId?: string | null,
+): Promise<string> {
   const unit = await tx.roomUnit.findFirst({
-    where: { propertyId, deletedAt: null },
+    where: {
+      propertyId,
+      ...(preferredRoomTypeId ? { roomTypeId: preferredRoomTypeId } : {}),
+      status: "AVAILABLE",
+      deletedAt: null,
+      agreements: { none: { status: "ACTIVE" } },
+    },
+    orderBy: { number: "asc" },
     select: { id: true },
   });
   if (unit) return unit.id;
 
-  const roomType = await tx.roomType.findFirst({
-    where: { propertyId, deletedAt: null },
+  const anyFreeUnit = await tx.roomUnit.findFirst({
+    where: {
+      propertyId,
+      deletedAt: null,
+      agreements: { none: { status: "ACTIVE" } },
+    },
+    orderBy: { number: "asc" },
     select: { id: true },
   });
+  if (anyFreeUnit) return anyFreeUnit.id;
+
+  const roomType = preferredRoomTypeId
+    ? { id: preferredRoomTypeId }
+    : await tx.roomType.findFirst({
+        where: { propertyId, deletedAt: null },
+        select: { id: true },
+      });
+  if (!roomType) {
+    throw new ApiError(
+      409,
+      "ROOM_UNAVAILABLE",
+      "Tidak ada unit atau tipe kamar aktif untuk perpanjangan sewa",
+    );
+  }
   const created = await tx.roomUnit.create({
     data: {
       propertyId,
-      roomTypeId: roomType?.id || propertyId,
-      number: "101",
+      roomTypeId: roomType.id,
+      number: `EXT-${randomBytes(3).toString("hex").toUpperCase()}`,
       status: "OCCUPIED",
     },
   });

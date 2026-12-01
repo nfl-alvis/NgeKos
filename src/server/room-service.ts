@@ -1,6 +1,7 @@
 import "server-only";
 import { Prisma, type Profile } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { ApiError } from "@/server/http";
 import { propertyIdentifierWhere } from "@/server/properties";
 import { z } from "zod";
@@ -92,7 +93,7 @@ export async function createRoomType(profile: Profile, propertyId: string, input
       sizeM2: roomType.sizeM2 ? Number(roomType.sizeM2) : null,
       facilities: facilities ?? [],
     };
-  });
+  }, DB_TX_OPTIONS);
 }
 
 export async function createRoomUnit(profile: Profile, propertyId: string, input: RoomUnitInput) {
@@ -188,7 +189,7 @@ export async function deleteRoomType(profile: Profile, propertyId: string, roomT
     });
     await refreshMinPrice(tx, prop.id);
     return { success: true, id: roomTypeId };
-  });
+  }, DB_TX_OPTIONS);
 }
 
 export async function updateRoomType(
@@ -242,5 +243,5 @@ export async function updateRoomType(
       sizeM2: updated.sizeM2 ? Number(updated.sizeM2) : null,
       facilities: facilities ?? undefined,
     };
-  });
+  }, DB_TX_OPTIONS);
 }

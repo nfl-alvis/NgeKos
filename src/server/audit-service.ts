@@ -1,6 +1,7 @@
 import "server-only";
 import { isIP } from "node:net";
 import { prisma } from "@/lib/prisma";
+import { buildGroupToActions } from "@/lib/admin-audit-format";
 import type { Prisma } from "@prisma/client";
 
 export interface AuditActor {
@@ -59,36 +60,7 @@ const SENSITIVE_KEY_REGEX =
 const SENSITIVE_VALUE_REGEX =
   /^(Bearer\s+[A-Za-z0-9\-._~+/]+=*|ey[A-Za-z0-9-_=]+\.ey[A-Za-z0-9-_=]+\.[A-Za-z0-9-_.+/=]*|[a-zA-Z]+:\/\/[^:]+:([^@]+)@)/i;
 
-export const GROUP_TO_ACTIONS: Record<string, string[]> = {
-  verification: ["verify.approve", "verify.reject"],
-  platform: [
-    "property.disable",
-    "property.enable",
-    "property.delete",
-    "property.update",
-    "room.update",
-    "room.delete",
-    "booking.transition",
-  ],
-  account: [
-    "owner.suspend",
-    "owner.reactivate",
-    "user.ban",
-    "user.unban",
-    "admin.role",
-    "auth.login",
-    "auth.logout",
-  ],
-  finance: [
-    "refund.approve",
-    "refund.reject",
-    "refund.request",
-    "refund.process",
-    "refund.cancel",
-  ],
-  moderation: ["report.resolve", "report.dismiss", "review.hide", "review.show"],
-  notify: ["notify.send", "notify.delete"],
-};
+export const GROUP_TO_ACTIONS: Record<string, string[]> = buildGroupToActions();
 
 /**
  * Sanitasi metadata secara rekursif: menutupi kata sandi, token, cookie, dan informasi sensitif,
@@ -326,6 +298,8 @@ export async function listAuditLogs(params: ListAuditLogsParams = {}) {
       { action: { contains: q, mode: "insensitive" } },
       { entityType: { contains: q, mode: "insensitive" } },
       { entityId: { contains: q, mode: "insensitive" } },
+      { metadata: { path: ["target"], string_contains: q, mode: "insensitive" } },
+      { metadata: { path: ["description"], string_contains: q, mode: "insensitive" } },
       { actor: { fullName: { contains: q, mode: "insensitive" } } },
       { actor: { email: { contains: q, mode: "insensitive" } } },
     ];

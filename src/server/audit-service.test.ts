@@ -329,11 +329,20 @@ describe("audit-service: listAuditLogs query and formatting", () => {
         take: 10,
         where: expect.objectContaining({
           action: { in: GROUP_TO_ACTIONS.verification },
-          OR: expect.any(Array),
+          OR: expect.arrayContaining([
+            { metadata: { path: ["target"], string_contains: "Melati", mode: "insensitive" } },
+            { metadata: { path: ["description"], string_contains: "Melati", mode: "insensitive" } },
+          ]),
         }),
       })
     );
 
+    expect(GROUP_TO_ACTIONS.finance).toEqual(
+      expect.arrayContaining(["payment.settle", "subscription.paid", "invoice.payment.settle"]),
+    );
+    expect(GROUP_TO_ACTIONS.platform).toEqual(
+      expect.arrayContaining(["booking.termination_approved", "content.city_visibility"]),
+    );
     expect(res.items[0]).toMatchObject({
       id: "log-1",
       actor: "Bayu Pratama",

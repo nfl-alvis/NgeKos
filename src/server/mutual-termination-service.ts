@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { ApiError } from "@/server/http";
 import { recordAuditLog } from "@/server/audit-service";
 import { bookingIdentifierWhere } from "@/server/booking-identifier";
@@ -10,9 +11,6 @@ import {
 import { creditWallet } from "@/server/wallet-service";
 import { isTelegramConfigured, sendTelegramMessage } from "@/server/telegram-service";
 import type { Profile } from "@prisma/client";
-
-// Remote PostgreSQL poolers routinely exceed Prisma's 5s interactive default across multi-table writes.
-const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 
 export interface RequestTerminationInput {
   bookingId: string;
@@ -139,7 +137,7 @@ export async function requestTermination(input: RequestTerminationInput) {
     });
 
     return nextBooking;
-  }, TX_OPTIONS);
+  }, DB_TX_OPTIONS);
 
   if (requestedBy === "TENANT" && isTelegramConfigured()) {
     try {
@@ -356,5 +354,5 @@ export async function confirmTermination(input: ConfirmTerminationInput) {
 
       return updated;
     }
-  }, TX_OPTIONS);
+  }, DB_TX_OPTIONS);
 }

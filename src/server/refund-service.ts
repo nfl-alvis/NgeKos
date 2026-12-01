@@ -1,6 +1,7 @@
 import "server-only";
 import { Prisma, type Profile, type RefundStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { ApiError } from "@/server/http";
 import { recordAuditLog } from "@/server/audit-service";
 import { bookingIdentifierWhere } from "@/server/booking-identifier";
@@ -169,7 +170,7 @@ async function withSerializableTransaction<T>(
     try {
       return await prisma.$transaction(
         async (tx) => action(tx),
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, ...DB_TX_OPTIONS },
       );
     } catch (error) {
       attempt++;

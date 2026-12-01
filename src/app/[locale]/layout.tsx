@@ -166,7 +166,7 @@ export default async function LocaleLayout({
   const organizationSchema = getOrganizationSchema();
 
   return (
-    <html lang={locale} className={`${sans.variable}`}>
+    <html lang={locale} data-scroll-behavior="smooth" className={`${sans.variable}`}>
       <head>
         <meta name="google-site-verification" content="ouA13kvHIsdN4FJ65Ugx3_phY2wqgmUVeSijcREiwjU" />
         <JsonLd data={webSiteSchema} />

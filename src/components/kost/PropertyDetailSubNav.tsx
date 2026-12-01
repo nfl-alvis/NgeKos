@@ -177,11 +177,13 @@ export default function PropertyDetailSubNav({
 
   return (
     <div
+      aria-hidden={!isVisible}
+      inert={!isVisible}
       className={cn(
         "fixed top-16 left-0 right-0 z-40 border-b border-nk-border bg-nk-surface/95 backdrop-blur-md transition-all duration-300",
         isVisible
-          ? "translate-y-0 opacity-100 pointer-events-auto shadow-sm"
-          : "-translate-y-full opacity-0 pointer-events-none"
+          ? "visible translate-y-0 opacity-100 pointer-events-auto shadow-sm"
+          : "invisible -translate-y-full opacity-0 pointer-events-none"
       )}
       role="navigation"
       aria-label="Navigasi Bagian Kos"

@@ -236,6 +236,12 @@ describe("Admin Audit Log API & Security Invariants", () => {
         search: tag,
       });
       expect(searchResult.items.length).toBeGreaterThanOrEqual(2);
+
+      // Search filter: case-insensitive search against metadata.target even when entityId is unrelated
+      const targetOnlyResult = await listAuditLogs({
+        search: `notice ${tag}`.toLowerCase(),
+      });
+      expect(targetOnlyResult.items.some((i) => i.entityId === `n-${tag}`)).toBe(true);
     } finally {
       const p = prisma;
       await p.auditLog.deleteMany({

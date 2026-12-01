@@ -277,6 +277,10 @@ describe("mutual-termination-service", () => {
       });
 
       expect(res.terminationStatus).toBe("REJECTED");
+      expect(mockPrisma.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.objectContaining({ maxWait: 10_000, timeout: 20_000 }),
+      );
       expect(mockPrisma.notification.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({

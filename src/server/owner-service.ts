@@ -2,6 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { Prisma, type InvoiceStatus, type Profile } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { ApiError } from "@/server/http";
 import { recordAuditLog } from "@/server/audit-service";
 import type { z } from "zod";
@@ -85,7 +86,7 @@ export async function updateInvoice(profile: Profile, id: string, status: Extrac
     }
     const updated = await tx.invoice.update({ where: { id }, data: { status, notes: note ?? invoice.notes, ...(status === "PAID" ? { paidAt: new Date() } : {}), ...(status === "ISSUED" ? { issuedAt: new Date() } : {}) } });
     return { ...updated, amount: Number(updated.amount) };
-  });
+  }, DB_TX_OPTIONS);
 }
 
 export async function listAnnouncements(profile: Profile) {
@@ -235,7 +236,7 @@ export async function submitPropertyVerification(profile: Profile, propertyId: s
 
       return tx.propertyVerification.create({ data: { propertyId: property.id } });
     },
-    { timeout: 25000, maxWait: 10000 }
+    DB_TX_OPTIONS
   );
 }
 
@@ -391,7 +392,7 @@ export async function decidePropertyVerification(
 
       return updated;
     },
-    { timeout: 25000, maxWait: 10000 }
+    DB_TX_OPTIONS
   );
 
     await recordAuditLog({

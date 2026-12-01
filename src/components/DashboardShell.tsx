@@ -368,10 +368,14 @@ export default function DashboardShell({
     setLogoutConfirmOpen(true);
   };
 
-  const handleConfirmLogout = () => {
+  const handleConfirmLogout = async () => {
     setLogoutConfirmOpen(false);
-    logout();
-    router.push("/");
+    try {
+      await logout();
+    } finally {
+      router.push("/");
+      router.refresh();
+    }
   };
 
   return (

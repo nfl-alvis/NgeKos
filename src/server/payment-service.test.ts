@@ -17,7 +17,9 @@ const { mockPrisma } = vi.hoisted(() => {
       update: vi.fn(),
     },
     roomUnit: {
+      findFirst: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     wallet: {
       findUnique: vi.fn(),
@@ -314,5 +316,136 @@ describe("payment-service: Mamikos service fee persistence & owner escrow isolat
         note: "Midtrans invoice transaction expire",
       },
     });
+  });
+
+  it("settleBookingPayment passes pooler TX options and excludes units with active agreements when picking fallback unit", async () => {
+    mockPrisma.booking.findUnique.mockResolvedValue({
+      id: "book-2",
+      code: "BK-002",
+      status: "APPROVED_AWAITING_PAYMENT",
+      roomUnitId: null,
+      propertyId: "prop-1",
+      roomTypeId: "rt-1",
+      applicantId: "tenant-1",
+      monthlyPriceSnapshot: new Prisma.Decimal(2_000_000),
+      depositSnapshot: null,
+      checkedInAt: null,
+      applicant: { fullName: "Budi Santoso" },
+      property: { ownerId: "owner-1", name: "Kost Melati" },
+    });
+    mockPrisma.roomUnit.findFirst.mockResolvedValue({ id: "unit-clean-2" });
+    mockPrisma.roomUnit.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.booking.update.mockResolvedValue({});
+    mockPrisma.payment.findUnique.mockResolvedValue(null);
+    mockPrisma.payment.create.mockResolvedValue({ id: "pay-2" });
+    mockPrisma.wallet.findUnique.mockResolvedValue({ id: "w-1" });
+    mockPrisma.walletTransaction.findFirst.mockResolvedValue(null);
+    mockPrisma.wallet.update.mockResolvedValue({});
+    mockPrisma.walletTransaction.create.mockResolvedValue({});
+    mockPrisma.auditLog.create.mockResolvedValue({ id: "aud-2" });
+
+    await settleBookingPayment({
+      bookingId: "book-2",
+      amount: 2_030_000,
+      midtransOrderId: "BOOK-book-2-1",
+      statusNote: "Lunas",
+      historyNote: "Pembayaran terkonfirmasi",
+    });
+
+    expect(mockPrisma.$transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ maxWait: 10_000, timeout: 20_000 }),
+    );
+    expect(mockPrisma.roomUnit.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: "AVAILABLE",
+          deletedAt: null,
+          agreements: { none: { status: "ACTIVE" } },
+        }),
+      }),
+    );
+    expect(mockPrisma.roomUnit.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "unit-clean-2",
+          status: "AVAILABLE",
+          deletedAt: null,
+          agreements: { none: { status: "ACTIVE" } },
+        }),
+        data: { status: "OCCUPIED" },
+      }),
+    );
+  });
+
+  it("settleBookingPayment rejects when atomic fallback unit claim loses a race (count = 0)", async () => {
+    mockPrisma.booking.findUnique.mockResolvedValue({
+      id: "book-3",
+      code: "BK-003",
+      status: "APPROVED_AWAITING_PAYMENT",
+      roomUnitId: null,
+      propertyId: "prop-1",
+      roomTypeId: "rt-1",
+      applicantId: "tenant-1",
+      monthlyPriceSnapshot: new Prisma.Decimal(2_000_000),
+      depositSnapshot: null,
+      checkedInAt: null,
+      applicant: { fullName: "Budi Santoso" },
+      property: { ownerId: "owner-1", name: "Kost Melati" },
+    });
+    mockPrisma.roomUnit.findFirst.mockResolvedValue({ id: "unit-raced" });
+    mockPrisma.roomUnit.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      settleBookingPayment({
+        bookingId: "book-3",
+        amount: 2_030_000,
+        midtransOrderId: "BOOK-book-3-1",
+        statusNote: "Lunas",
+        historyNote: "Pembayaran terkonfirmasi",
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "ROOM_UNAVAILABLE" });
+  });
+
+  it("settleBookingPayment settles cleanly when no fallback room unit is available", async () => {
+    mockPrisma.booking.findUnique.mockResolvedValue({
+      id: "book-4",
+      code: "BK-004",
+      status: "APPROVED_AWAITING_PAYMENT",
+      roomUnitId: null,
+      propertyId: "prop-1",
+      roomTypeId: "rt-1",
+      applicantId: "tenant-2",
+      monthlyPriceSnapshot: new Prisma.Decimal(2_000_000),
+      depositSnapshot: null,
+      checkedInAt: null,
+      applicant: { fullName: "Siti" },
+      property: { ownerId: "owner-1", name: "Kost Melati" },
+    });
+    mockPrisma.roomUnit.findFirst.mockResolvedValueOnce(null);
+    mockPrisma.booking.update.mockResolvedValue({});
+    mockPrisma.payment.findUnique.mockResolvedValue(null);
+    mockPrisma.payment.create.mockResolvedValue({ id: "pay-4" });
+    mockPrisma.wallet.findUnique.mockResolvedValue({ id: "w-1" });
+    mockPrisma.walletTransaction.findFirst.mockResolvedValue(null);
+    mockPrisma.wallet.update.mockResolvedValue({});
+    mockPrisma.walletTransaction.create.mockResolvedValue({});
+    mockPrisma.auditLog.create.mockResolvedValue({ id: "aud-4" });
+
+    const res = await settleBookingPayment({
+      bookingId: "book-4",
+      amount: 2_030_000,
+      midtransOrderId: "BOOK-book-4-1",
+      statusNote: "Lunas",
+      historyNote: "Pembayaran terkonfirmasi",
+    });
+
+    expect(res.settled).toBe(true);
+    expect(mockPrisma.roomUnit.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.booking.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ roomUnitId: null }),
+      }),
+    );
   });
 });

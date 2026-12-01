@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { Prisma, type BookingStatus, type Profile } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { canTransitionBooking } from "@/server/booking-policy";
 import { bookingIdentifierWhere } from "@/server/booking-identifier";
 import { calculateLeaseEndDate } from "@/server/lease-extension-policy";
@@ -103,7 +104,14 @@ export async function createBooking(profile: Profile, input: BookingCreateInput)
     const isUnitUuid = z.uuid().safeParse(input.roomUnitId).success;
     if (isUnitUuid) {
       const unit = await prisma.roomUnit.findFirst({
-        where: { id: input.roomUnitId, roomTypeId: resolvedRoomTypeId, propertyId: resolvedPropertyId, status: "AVAILABLE", deletedAt: null },
+        where: {
+          id: input.roomUnitId,
+          roomTypeId: resolvedRoomTypeId,
+          propertyId: resolvedPropertyId,
+          status: "AVAILABLE",
+          deletedAt: null,
+          agreements: { none: { status: "ACTIVE" } },
+        },
       });
       if (!unit) throw new ApiError(409, "ROOM_UNAVAILABLE", "Unit kamar yang dipilih sedang tidak tersedia");
     }
@@ -241,14 +249,27 @@ export async function transitionBooking(
       let targetUnitId = input.roomUnitId ?? booking.roomUnitId;
       if (!targetUnitId) {
         const availableUnit = await tx.roomUnit.findFirst({
-          where: { propertyId: booking.propertyId, roomTypeId: booking.roomTypeId, status: "AVAILABLE", deletedAt: null },
+          where: {
+            propertyId: booking.propertyId,
+            roomTypeId: booking.roomTypeId,
+            status: "AVAILABLE",
+            deletedAt: null,
+            agreements: { none: { status: "ACTIVE" } },
+          },
           orderBy: { number: "asc" },
         });
         if (!availableUnit) throw new ApiError(409, "ROOM_UNAVAILABLE", "No rooms are available for this room type");
         targetUnitId = availableUnit.id;
       }
       const reserved = await tx.roomUnit.updateMany({
-        where: { id: targetUnitId, propertyId: booking.propertyId, roomTypeId: booking.roomTypeId, status: "AVAILABLE", deletedAt: null },
+        where: {
+          id: targetUnitId,
+          propertyId: booking.propertyId,
+          roomTypeId: booking.roomTypeId,
+          status: "AVAILABLE",
+          deletedAt: null,
+          agreements: { none: { status: "ACTIVE" } },
+        },
         data: { status: "RESERVED" },
       });
       if (reserved.count !== 1) throw new ApiError(409, "ROOM_UNAVAILABLE", "The room is no longer available");
@@ -328,5 +349,5 @@ export async function transitionBooking(
     }
 
     return bookingDto(updated);
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 20000, maxWait: 10000 });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, ...DB_TX_OPTIONS });
 }

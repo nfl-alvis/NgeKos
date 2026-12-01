@@ -2,6 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { Prisma, type Profile, type RoomStatus } from "@prisma/client";
 import { prisma as defaultPrisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { ApiError } from "@/server/http";
 import { propertyIdentifierWhere, type propertyListQuerySchema } from "@/server/properties";
 import type { PropertyCreateInput } from "@/server/validation";
@@ -274,7 +275,7 @@ export class PrismaPropertyRepository implements PropertyRepository {
           include: propertyInclude,
         });
       },
-      { timeout: 25000, maxWait: 10000 }
+      DB_TX_OPTIONS
     );
   }
 
@@ -313,7 +314,7 @@ export class PrismaPropertyRepository implements PropertyRepository {
           include: propertyInclude,
         });
       },
-      { timeout: 25000, maxWait: 10000 }
+      DB_TX_OPTIONS
     );
   }
 
@@ -331,7 +332,7 @@ export class PrismaPropertyRepository implements PropertyRepository {
           data: { deletedAt: new Date(), status: "INACTIVE" },
         });
       },
-      { timeout: 25000, maxWait: 10000 }
+      DB_TX_OPTIONS
     );
   }
 

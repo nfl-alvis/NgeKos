@@ -1,13 +1,9 @@
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { ApiError } from "@/server/http";
 import {
   Prisma,
-  type Wallet,
-  type WalletTransaction,
-  type PayoutRequest,
   type WalletTransactionType,
-  type WalletTransactionStatus,
-  type PayoutStatus,
 } from "@prisma/client";
 
 export const MIN_PAYOUT_AMOUNT = 50000;
@@ -223,7 +219,7 @@ export async function syncLazyEscrowRelease(walletId: string) {
         },
       });
     }
-  });
+  }, DB_TX_OPTIONS);
 }
 
 /**
@@ -257,7 +253,7 @@ export async function holdEscrow(params: {
         payoutEligibleAt: params.payoutEligibleAt,
       },
     });
-  });
+  }, DB_TX_OPTIONS);
 }
 
 /**
@@ -337,7 +333,7 @@ export async function requestPayout(params: {
     });
 
     return payout;
-  });
+  }, DB_TX_OPTIONS);
 }
 
 /**
@@ -428,7 +424,7 @@ export async function processPayout(params: {
 
       return updated;
     }
-  });
+  }, DB_TX_OPTIONS);
 }
 
 async function applyWalletCredit(
@@ -496,7 +492,8 @@ export async function creditWallet(params: {
 
   const wallet = await getOrCreateWallet(params.profileId);
 
-  return prisma.$transaction(async (tx) =>
-    applyWalletCredit(tx, wallet.id, params)
+  return prisma.$transaction(
+    async (tx) => applyWalletCredit(tx, wallet.id, params),
+    DB_TX_OPTIONS,
   );
 }

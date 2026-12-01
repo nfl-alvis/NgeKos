@@ -315,11 +315,11 @@ export default function AdminDashboardPage() {
 
           {/* Asymmetric 2-column full-card skeletons */}
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-            <div className="flex flex-col gap-6 xl:col-span-8">
+            <div className="flex min-w-0 flex-col gap-6 xl:col-span-8">
               <Card>
-                <CardHeader className="flex-row items-start justify-between gap-3 p-5 sm:p-6">
-                  <div className="space-y-2">
-                    <Skeleton className="h-5 w-52" />
+                <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 p-5 sm:p-6">
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className="h-5 w-52 max-w-full" />
                     <Skeleton className="h-3.5 w-72 max-w-full" />
                   </div>
                   <Skeleton className="h-4 w-28 shrink-0" />
@@ -336,7 +336,7 @@ export default function AdminDashboardPage() {
                       </div>
                     ))}
                   </div>
-                  <div className="mt-4 flex gap-5 border-t border-nk-border/60 pt-3">
+                  <div className="mt-4 flex flex-wrap gap-5 border-t border-nk-border/60 pt-3">
                     <Skeleton className="h-3.5 w-36" />
                     <Skeleton className="h-3.5 w-32" />
                   </div>
@@ -344,12 +344,12 @@ export default function AdminDashboardPage() {
               </Card>
 
               <Card>
-                <CardHeader className="flex-row items-center justify-between gap-3 border-b border-nk-border px-5 py-4">
-                  <div className="space-y-1.5">
-                    <Skeleton className="h-5 w-36" />
+                <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-nk-border px-5 py-4">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Skeleton className="h-5 w-36 max-w-full" />
                     <Skeleton className="h-3.5 w-64 max-w-full" />
                   </div>
-                  <Skeleton className="h-3.5 w-24" />
+                  <Skeleton className="h-3.5 w-24 shrink-0" />
                 </CardHeader>
                 <CardContent className="divide-y divide-nk-border p-0">
                   {[0, 1, 2, 3, 4].map((i) => (
@@ -367,7 +367,7 @@ export default function AdminDashboardPage() {
               </Card>
             </div>
 
-            <div className="flex flex-col gap-6 xl:col-span-4">
+            <div className="flex min-w-0 flex-col gap-6 xl:col-span-4">
               {[0, 1, 2].map((cardIdx) => (
                 <Card key={cardIdx}>
                   <CardHeader className="flex-row items-center justify-between gap-2 border-b border-nk-border px-5 py-4">

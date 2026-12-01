@@ -32,6 +32,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/server/audit-service", () => ({ recordAuditLog: vi.fn() }));
 
+import type { Profile } from "@prisma/client";
 import { extendLease, getExpiringLeases } from "./lease-extension-service";
 
 describe("lease-extension-service", () => {
@@ -105,6 +106,112 @@ describe("lease-extension-service", () => {
       expect(mockPrisma.rentalAgreement.update).toHaveBeenCalled();
       expect(mockPrisma.invoice.create).toHaveBeenCalled();
       expect(mockPrisma.booking.update).toHaveBeenCalled();
+      expect(mockPrisma.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.objectContaining({ maxWait: 10_000, timeout: 20_000 }),
+      );
+    });
+
+    it("excludes units with active agreements when fallback roomUnitId lookup runs without existing agreement", async () => {
+      mockPrisma.booking.findFirst.mockResolvedValueOnce({
+        ...sampleBooking,
+        roomUnitId: null,
+        agreement: null,
+      });
+      mockPrisma.roomUnit.findFirst.mockResolvedValueOnce({ id: "unit-free" });
+      mockPrisma.rentalAgreement.create.mockResolvedValueOnce({
+        id: "ag-created",
+        endDate: new Date("2026-10-01T00:00:00.000Z"),
+      });
+      mockPrisma.invoice.create.mockResolvedValueOnce({
+        id: "inv-ext-2",
+        code: "INV-EXT-2601-XYZ",
+        amount: 2000000,
+        status: "ISSUED",
+        periodStart: new Date("2026-07-01T00:00:00.000Z"),
+        periodEnd: new Date("2026-10-01T00:00:00.000Z"),
+      });
+      mockPrisma.booking.update.mockResolvedValueOnce({
+        ...sampleBooking,
+        durationMonths: 9,
+      });
+
+      await extendLease({
+        bookingId: "b-101",
+        profile: tenantProfile as unknown as Profile,
+        additionalMonths: 3,
+      });
+
+      expect(mockPrisma.roomUnit.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            propertyId: "prop-1",
+            status: "AVAILABLE",
+            deletedAt: null,
+            agreements: { none: { status: "ACTIVE" } },
+          }),
+        }),
+      );
+    });
+
+    it("generates a unique non-colliding fallback unit number and throws 409 when no roomType exists", async () => {
+      mockPrisma.booking.findFirst.mockResolvedValueOnce({
+        ...sampleBooking,
+        roomUnitId: null,
+        roomTypeId: "",
+        agreement: null,
+      });
+      mockPrisma.roomUnit.findFirst.mockResolvedValue(null);
+      mockPrisma.roomType.findFirst.mockResolvedValueOnce(null);
+
+      await expect(
+        extendLease({
+          bookingId: "b-101",
+          profile: tenantProfile as unknown as Profile,
+          additionalMonths: 3,
+        }),
+      ).rejects.toMatchObject({ status: 409, code: "ROOM_UNAVAILABLE" });
+
+      mockPrisma.booking.findFirst.mockResolvedValueOnce({
+        ...sampleBooking,
+        roomUnitId: null,
+        roomTypeId: "rt-1",
+        agreement: null,
+      });
+      mockPrisma.roomUnit.findFirst.mockResolvedValue(null);
+      mockPrisma.roomUnit.create.mockResolvedValueOnce({ id: "unit-ext-1" });
+      mockPrisma.rentalAgreement.create.mockResolvedValueOnce({
+        id: "ag-created-2",
+        endDate: new Date("2026-10-01T00:00:00.000Z"),
+      });
+      mockPrisma.invoice.create.mockResolvedValueOnce({
+        id: "inv-ext-3",
+        code: "INV-EXT-2601-NEW",
+        amount: 2000000,
+        status: "ISSUED",
+        periodStart: new Date("2026-07-01T00:00:00.000Z"),
+        periodEnd: new Date("2026-10-01T00:00:00.000Z"),
+      });
+      mockPrisma.booking.update.mockResolvedValueOnce({
+        ...sampleBooking,
+        durationMonths: 9,
+      });
+
+      await extendLease({
+        bookingId: "b-101",
+        profile: tenantProfile as unknown as Profile,
+        additionalMonths: 3,
+      });
+
+      expect(mockPrisma.roomUnit.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            propertyId: "prop-1",
+            roomTypeId: "rt-1",
+            number: expect.stringMatching(/^EXT-[A-F0-9]{6}$/),
+          }),
+        }),
+      );
     });
 
     it("throws 404 when booking not found", async () => {

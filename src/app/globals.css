@@ -122,9 +122,10 @@ body {
   border-radius: 3px;
 }
 
-/* smooth anchor scroll */
+/* smooth anchor scroll with sticky header clearance */
 html {
   scroll-behavior: smooth;
+  scroll-padding-top: 8.5rem;
 }
 
 /* text balance */

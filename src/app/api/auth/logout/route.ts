@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 import { successResponse, withApi } from "@/server/http";
 
@@ -29,7 +30,15 @@ export const POST = withApi(async (request: Request) => {
   await clearSessionCookie();
   try {
     const supabase = await createClient();
-    await supabase.auth.signOut().catch(() => {});
+    await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+  } catch {}
+  try {
+    const cookieStore = await cookies();
+    for (const cookie of cookieStore.getAll()) {
+      if (cookie.name.startsWith("sb-")) {
+        cookieStore.delete(cookie.name);
+      }
+    }
   } catch {}
   return successResponse({ signedOut: true });
 });

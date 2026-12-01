@@ -33,10 +33,14 @@ export default function Navbar() {
     setLogoutConfirmOpen(true);
   };
 
-  const handleConfirmLogout = () => {
+  const handleConfirmLogout = async () => {
     setLogoutConfirmOpen(false);
-    logout();
-    router.push("/");
+    try {
+      await logout();
+    } finally {
+      router.push("/");
+      router.refresh();
+    }
   };
 
   const isActive = (href: string) =>

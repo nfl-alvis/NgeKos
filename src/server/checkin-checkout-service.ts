@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { ApiError } from "@/server/http";
 import { recordAuditLog } from "@/server/audit-service";
 import { bookingIdentifierWhere } from "@/server/booking-identifier";
@@ -11,7 +12,6 @@ import {
   canOwnerConfirmCheckOut,
 } from "@/server/checkin-checkout-policy";
 
-const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 import { Prisma, type Profile, type RoomStatus } from "@prisma/client";
 
 export interface TenantCheckInInput {
@@ -146,7 +146,7 @@ export async function tenantCheckIn({
     });
 
     return updatedBooking;
-  }, TX_OPTIONS);
+  }, DB_TX_OPTIONS);
 
   return updated;
 }
@@ -253,7 +253,7 @@ export async function ownerCheckIn({
     });
 
     return updatedBooking;
-  }, TX_OPTIONS);
+  }, DB_TX_OPTIONS);
 
   return updated;
 }
@@ -357,7 +357,7 @@ export async function tenantRequestCheckOut({
     });
 
     return updatedBooking;
-  }, TX_OPTIONS);
+  }, DB_TX_OPTIONS);
 
   if (isTelegramConfigured()) {
     try {
@@ -490,7 +490,7 @@ export async function ownerConfirmCheckOut({
     });
 
     return updatedBooking;
-  }, TX_OPTIONS);
+  }, DB_TX_OPTIONS);
 
   if (depositRefundAmount && depositRefundAmount > 0) {
     await creditWallet({

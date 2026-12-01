@@ -1,6 +1,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { DB_TX_OPTIONS } from "@/server/db-tx";
 import { ApiError } from "@/server/http";
 import { recordAuditLog } from "@/server/audit-service";
 import { isTelegramConfigured, sendTelegramMessage } from "@/server/telegram-service";
@@ -233,14 +234,23 @@ export async function settleBookingPayment(
           roomTypeId: booking.roomTypeId,
           status: "AVAILABLE",
           deletedAt: null,
+          agreements: { none: { status: "ACTIVE" } },
         },
         orderBy: { number: "asc" },
       });
       if (availableUnit) {
-        await tx.roomUnit.update({
-          where: { id: availableUnit.id },
+        const claimedFallback = await tx.roomUnit.updateMany({
+          where: {
+            id: availableUnit.id,
+            status: "AVAILABLE",
+            deletedAt: null,
+            agreements: { none: { status: "ACTIVE" } },
+          },
           data: { status: "OCCUPIED" },
         });
+        if (claimedFallback.count !== 1) {
+          throw new ApiError(409, "ROOM_UNAVAILABLE", "The room is no longer available");
+        }
         roomUnitId = availableUnit.id;
       }
     }
@@ -417,7 +427,7 @@ export async function settleBookingPayment(
     });
 
     return { alreadySettled: false, bookingId: booking.id, telegramInfo };
-  }, { timeout: 20000, maxWait: 10000 });
+  }, DB_TX_OPTIONS);
 
   if (!txResult.alreadySettled && txResult.telegramInfo && isTelegramConfigured()) {
     try {
@@ -607,7 +617,7 @@ export async function settleSubscriptionPayment(
     });
 
     return { settled: true, alreadySettled: false, subscriptionId };
-  }, { timeout: 20000, maxWait: 10000 });
+  }, DB_TX_OPTIONS);
 }
 
 /**
@@ -781,7 +791,7 @@ export async function settleInvoicePayment(
       : null;
 
     return { alreadySettled: false, invoiceId: invoice.id, telegramInfo };
-  }, { timeout: 20000, maxWait: 10000 });
+  }, DB_TX_OPTIONS);
 
   if (!txResult.alreadySettled && txResult.telegramInfo && isTelegramConfigured()) {
     try {
@@ -838,7 +848,7 @@ export async function failInvoicePayment(
       description: `Invoice payment failed for ${invoiceId} (${status})`,
       metadata: { invoiceId, orderId, status },
     });
-  }, { timeout: 20000, maxWait: 10000 });
+  }, DB_TX_OPTIONS);
 }
 
 /**
@@ -884,7 +894,7 @@ export async function failBookingPayment(
       description: `Payment failed for booking ${bookingId} (${status})`,
       metadata: { bookingId, orderId, status },
     });
-  }, { timeout: 20000, maxWait: 10000 });
+  }, DB_TX_OPTIONS);
 }
 
 /**
@@ -914,5 +924,5 @@ export async function failSubscriptionPayment(
         metadata: { orderId, status, ownerId: payment.recordedById },
       });
     }
-  }, { timeout: 20000, maxWait: 10000 });
+  }, DB_TX_OPTIONS);
 }
