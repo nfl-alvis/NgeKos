@@ -14,7 +14,7 @@ export const propertyListQuerySchema = z
       (value) => (typeof value === "string" ? genderMap[value.toLowerCase() as keyof typeof genderMap] ?? value.toUpperCase() : value),
       z.enum(["MIXED", "MALE", "FEMALE"]).optional(),
     ),
-    sort: z.enum(["rating", "price-asc", "price-desc", "newest"]).default("rating"),
+    sort: z.enum(["rating", "price-asc", "price-desc", "newest", "distance-asc"]).default("rating"),
   })
   .strict();
 

@@ -1,5 +1,6 @@
 import type { Property } from "./types";
 import { separateFacilities } from "./facilities";
+import { haversineDistanceMeters, isValidCoordinatePair, type Coordinates } from "@/lib/location-distance";
 
 export const properties: Property[] = [
   {
@@ -426,6 +427,7 @@ export interface PropertyFilterState {
   gender?: string;
   sort?: string;
   onlyAvailable?: boolean;
+  userLocation?: Coordinates | null;
 }
 
 export function getMinAvailablePrice(
@@ -501,6 +503,22 @@ export function filterAndSortProperties(
       return aAvail > 0 ? -1 : 1;
     }
 
+    if (filters.sort === "distance-asc" && filters.userLocation && isValidCoordinatePair(filters.userLocation.lat, filters.userLocation.lon)) {
+      const aValid = isValidCoordinatePair(a.latitude, a.longitude);
+      const bValid = isValidCoordinatePair(b.latitude, b.longitude);
+      if (aValid !== bValid) return aValid ? -1 : 1;
+      if (aValid && bValid) {
+        const aDist = haversineDistanceMeters(filters.userLocation, {
+          lat: a.latitude as number,
+          lon: a.longitude as number,
+        });
+        const bDist = haversineDistanceMeters(filters.userLocation, {
+          lat: b.latitude as number,
+          lon: b.longitude as number,
+        });
+        if (aDist !== bDist) return aDist - bDist;
+      }
+    }
     if (filters.sort === "price-asc") {
       return getMinAvailablePrice(a) - getMinAvailablePrice(b);
     }

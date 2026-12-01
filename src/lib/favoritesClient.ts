@@ -9,6 +9,8 @@ export interface FavoritePropertyItem {
   city: string;
   district: string;
   gender: "male" | "female" | "mixed" | string;
+  latitude?: number | null;
+  longitude?: number | null;
   distanceToCampusM: number;
   minPrice: number;
   rating: number;

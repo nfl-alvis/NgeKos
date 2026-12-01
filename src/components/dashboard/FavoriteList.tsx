@@ -13,10 +13,11 @@ import {
   ExternalLink,
   Building2,
 } from "lucide-react";
-import { formatIDR, formatDistance, cn } from "@/lib/utils";
+import { formatIDR, cn } from "@/lib/utils";
 import { toggleDbFavorite, useDbFavorites } from "@/lib/favoritesClient";
 import { getKosImage } from "@/lib/kosImages";
 import { toast } from "@/hooks/use-toast";
+import PropertyDistanceBadge from "@/components/PropertyDistanceBadge";
 
 export default function FavoriteList() {
   const favStore = useDbFavorites(true);
@@ -242,9 +243,13 @@ export default function FavoriteList() {
                     <Heart className="size-4 fill-red-500 text-red-500" />
                   </button>
                   {/* Distance badge */}
-                  <span className="absolute bottom-2 right-2 rounded bg-nk-dark/80 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
-                    {formatDistance(property.distanceToCampusM)}
-                  </span>
+                  <div className="absolute bottom-2 right-2 z-10">
+                    <PropertyDistanceBadge
+                      latitude={property.latitude}
+                      longitude={property.longitude}
+                      className="px-2 py-0.5 text-[10px]"
+                    />
+                  </div>
                 </div>
 
                 {/* Content */}

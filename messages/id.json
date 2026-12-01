@@ -89,12 +89,22 @@
     "sortPriceAsc": "Harga Terendah",
     "sortPriceDesc": "Harga Tertinggi",
     "sortRating": "Rating Tertinggi",
+    "sortNearest": "Terdekat dari Lokasimu",
     "resultCount": "{count, plural, =0 {Tidak ada kost} =1 {1 kost} other {# kost}} ditemukan",
     "emptyTitle": "Tidak ada kost yang cocok",
     "emptyBody": "Coba ubah filter atau cari di kota lain.",
     "reset": "Reset filter",
     "onlyAvailable": "Hanya kamar tersedia",
-    "apply": "Terapkan"
+    "apply": "Terapkan",
+    "searchPlaceholder": "Cari nama kost, kecamatan, atau kampus...",
+    "searchButton": "Cari Kost",
+    "clearSearch": "Hapus pencarian",
+    "useMyLocation": "Dekat saya",
+    "locating": "Mencari lokasi...",
+    "locationActive": "Lokasimu aktif",
+    "locationActiveDetail": "Jarak dihitung dari titik lokasi saat ini",
+    "clearLocation": "Hapus lokasi",
+    "locationDenied": "Izin lokasi browser tidak aktif. Izinkan akses lokasi atau cari area lewat kata kunci."
   },
   "card": {
     "perMonth": "/bulan",
@@ -105,7 +115,13 @@
     "genderMale": "Putra",
     "genderFemale": "Putri",
     "roomTypes": "tipe",
-    "full": "Penuh"
+    "full": "Penuh",
+    "checkDistance": "Cek jarak",
+    "locating": "Mengukur...",
+    "enableLocationHint": "Aktifkan lokasi untuk melihat jarak nyata ke kos ini",
+    "locationDenied": "Izin lokasi browser diblokir. Aktifkan akses lokasi untuk mengukur jarak ke kos.",
+    "distanceFromYou": "{distance} dari lokasimu saat ini",
+    "distanceFromPoint": "{distance} dari titik pencarian"
   },
   "detail": {
     "back": "Kembali",

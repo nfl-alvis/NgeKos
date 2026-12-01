@@ -2,6 +2,9 @@ import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import FilterPanel, { type FilterState } from "@/components/FilterPanel";
 import PropertyCard from "@/components/PropertyCard";
+import KostExploreSearchBar from "@/components/kost/KostExploreSearchBar";
+import KostCitylineIllustration from "@/components/kost/KostCitylineIllustration";
+import { parseCoordinatesFromParams } from "@/lib/location-distance";
 import { listPublicProperties, propertyDto } from "@/server/property-service";
 import { getVerifiedProperties, filterAndSortProperties } from "@/lib/data/properties";
 import type { Property, Facility, Gender } from "@/lib/data/types";
@@ -86,6 +89,8 @@ function toUiProperty(dto: ReturnType<typeof propertyDto>): Property {
     facilities: dto.facilities.map((f) => f.key as Facility),
     minPrice: dto.minPrice,
     distanceToCampusM: dto.distanceToCampusM ?? 0,
+    latitude: dto.latitude ?? null,
+    longitude: dto.longitude ?? null,
     depositAmount: dto.depositAmount,
     depositInfo: dto.depositAmount ? `DP Rp ${dto.depositAmount.toLocaleString("id-ID")}` : "Tanpa deposit",
     verificationStatus: dto.status === "VERIFIED" ? "verified" : dto.status === "REJECTED" ? "rejected" : "pending",
@@ -112,6 +117,8 @@ export default async function ListPage({
     gender?: string;
     sort?: string;
     q?: string;
+    lat?: string;
+    lon?: string;
     avail?: string;
   }>;
 }) {
@@ -120,12 +127,17 @@ export default async function ListPage({
   setRequestLocale(locale);
   const t = await getTranslations();
 
+  const referenceLocation = parseCoordinatesFromParams(sp.lat, sp.lon);
+
   const filterState: FilterState = {
+    q: sp.q || "",
+    lat: referenceLocation ? String(referenceLocation.lat) : undefined,
+    lon: referenceLocation ? String(referenceLocation.lon) : undefined,
     kota: sp.kota || "",
     maxPrice: Number(sp.max) || 0,
     fasilitas: Array.isArray(sp.fas) ? sp.fas : sp.fas ? [sp.fas] : [],
     gender: sp.gender || "",
-    sort: sp.sort || "rating",
+    sort: sp.sort || (referenceLocation ? "distance-asc" : "rating"),
     onlyAvailable: sp.avail === "1" || sp.avail === "true",
   };
 
@@ -145,39 +157,51 @@ export default async function ListPage({
       city: sp.kota?.trim() || undefined,
       maxPrice: sp.max ? Number(sp.max) : undefined,
       gender: genderEnum,
-      sort: (["rating", "price-asc", "price-desc", "newest"].includes(sp.sort ?? "")
-        ? (sp.sort as "rating" | "price-asc" | "price-desc" | "newest")
+      sort: (["rating", "price-asc", "price-desc", "newest", "distance-asc"].includes(sp.sort ?? "")
+        ? (sp.sort as "rating" | "price-asc" | "price-desc" | "newest" | "distance-asc")
         : "rating"),
       facilities: Array.isArray(sp.fas) ? sp.fas : sp.fas ? [sp.fas] : [],
       page: 1,
-      limit: 50,
+      limit: 100,
     });
 
+    const filterOptions = {
+      ...filterState,
+      userLocation: referenceLocation,
+    };
+
     if (dbResult.items.length > 0) {
-      filtered = filterAndSortProperties(dbResult.items.map(toUiProperty), filterState, sp.q);
+      filtered = filterAndSortProperties(dbResult.items.map(toUiProperty), filterOptions, sp.q);
     } else if (!sp.q && !sp.kota && !sp.max && !sp.fas && !sp.gender) {
-      filtered = filterAndSortProperties(getVerifiedProperties(), filterState);
+      filtered = filterAndSortProperties(getVerifiedProperties(), filterOptions);
     } else {
       filtered = [];
     }
   } catch (e) {
     console.error("Failed to load properties from database, falling back to static seed:", e);
     const all = getVerifiedProperties();
-    filtered = filterAndSortProperties(all, filterState, sp.q);
+    filtered = filterAndSortProperties(all, { ...filterState, userLocation: referenceLocation }, sp.q);
   }
+
+  const searchBarKey = `${filterState.q ?? ""}:${filterState.lat ?? ""}:${filterState.lon ?? ""}`;
 
   return (
     <>
-      {/* Header */}
-      <section className="border-b border-nk-border">
-        <div className="mx-auto w-full max-w-7xl px-6 py-14 lg:px-10 lg:py-20">
-          <div className="max-w-3xl">
+      {/* Header: editorial title + search bar on left, architectural cityline vector on right */}
+      <section className="overflow-hidden border-b border-nk-border bg-nk-bg">
+        <div className="mx-auto grid w-full max-w-7xl grid-cols-1 items-end gap-8 px-6 pt-12 pb-10 lg:grid-cols-12 lg:gap-10 lg:px-10 lg:pt-16 lg:pb-0">
+          <div className="lg:col-span-7 lg:pb-12">
             <h1 className="text-4xl font-light tracking-tight text-nk-text md:text-5xl">
               {t("list.title")}
             </h1>
-            <p className="mt-4 text-sm text-nk-text-muted">
+            <p className="mt-3 max-w-xl text-sm text-nk-text-muted">
               {t("list.subtitle")}
             </p>
+            <KostExploreSearchBar key={searchBarKey} state={filterState} />
+          </div>
+
+          <div className="flex justify-center lg:col-span-5 lg:justify-end">
+            <KostCitylineIllustration className="h-auto w-full max-w-[320px] sm:max-w-[380px] lg:max-w-[440px]" />
           </div>
         </div>
       </section>
@@ -196,7 +220,7 @@ export default async function ListPage({
           {filtered.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3">
               {filtered.map((p) => (
-                <PropertyCard key={p.slug} property={p} />
+                <PropertyCard key={p.slug} property={p} referenceLocation={referenceLocation} />
               ))}
             </div>
           ) : (

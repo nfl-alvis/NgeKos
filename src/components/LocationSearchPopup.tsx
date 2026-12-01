@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import { useTranslations } from "next-intl";
+import { setManualUserLocation } from "@/lib/userLocationClient";
 import {
   Accordion,
   AccordionContent,
@@ -304,6 +305,10 @@ export default function LocationSearchPopup({
     if (!navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        setManualUserLocation(
+          { lat: pos.coords.latitude, lon: pos.coords.longitude },
+          "gps",
+        );
         onPick({
           kind: "nearby",
           lat: pos.coords.latitude,

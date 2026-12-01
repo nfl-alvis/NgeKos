@@ -4,17 +4,13 @@ import { useTranslations } from "next-intl";
 import { useRouter, usePathname } from "@/i18n/navigation";
 import { CITIES } from "@/lib/data/properties";
 import { FACILITY_META } from "@/lib/data/facilities";
+import { buildExploreQuery, type ExploreFilterState } from "@/lib/explore-query";
+import { requestUserLocation, useUserLocation } from "@/lib/userLocationClient";
+import { toast } from "@/hooks/use-toast";
 import type { Facility } from "@/lib/data/types";
 import { cn } from "@/lib/utils";
 
-export interface FilterState {
-  kota: string;
-  maxPrice: number;
-  fasilitas: string[];
-  gender: string;
-  sort: string;
-  onlyAvailable?: boolean;
-}
+export type FilterState = ExploreFilterState;
 
 interface Props {
   state: FilterState;
@@ -26,17 +22,35 @@ export default function FilterPanel({ state }: Props) {
   const t = useTranslations("list");
   const router = useRouter();
   const pathname = usePathname();
+  const locationStore = useUserLocation();
 
   function update(next: Partial<FilterState>) {
-    const merged = { ...state, ...next };
-    const query: Record<string, string | string[]> = {};
-    if (merged.kota) query.kota = merged.kota;
-    if (merged.maxPrice > 0) query.max = String(merged.maxPrice);
-    if (merged.fasilitas.length > 0) query.fas = merged.fasilitas;
-    if (merged.gender) query.gender = merged.gender;
-    if (merged.sort) query.sort = merged.sort;
-    if (merged.onlyAvailable) query.avail = "1";
+    const query = buildExploreQuery(state, next);
     router.replace({ pathname, query });
+  }
+
+  async function handleSortChange(sortValue: string) {
+    if (sortValue !== "distance-asc") {
+      update({ sort: sortValue });
+      return;
+    }
+
+    if (state.lat && state.lon) {
+      update({ sort: "distance-asc" });
+      return;
+    }
+
+    const activeCoords = locationStore.location ?? (await requestUserLocation());
+    if (!activeCoords) {
+      toast.error(t("locationDenied"));
+      return;
+    }
+
+    update({
+      sort: "distance-asc",
+      lat: String(activeCoords.lat),
+      lon: String(activeCoords.lon),
+    });
   }
 
   function toggleFacility(f: Facility) {
@@ -193,10 +207,11 @@ export default function FilterPanel({ state }: Props) {
         <select
           id="sort"
           value={state.sort}
-          onChange={(e) => update({ sort: e.target.value })}
+          onChange={(e) => void handleSortChange(e.target.value)}
           className="w-full cursor-pointer border border-nk-border bg-nk-bg px-3 py-2 text-sm text-nk-text outline-none"
         >
           <option value="rating">{t("sortRating")}</option>
+          <option value="distance-asc">{t("sortNearest")}</option>
           <option value="price-asc">{t("sortPriceAsc")}</option>
           <option value="price-desc">{t("sortPriceDesc")}</option>
         </select>

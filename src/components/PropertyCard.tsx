@@ -2,9 +2,11 @@ import Image from "next/image";
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import type { Property } from "@/lib/data/types";
-import { formatIDR, formatDistance } from "@/lib/utils";
+import { formatIDR } from "@/lib/utils";
+import type { Coordinates, UserLocationSource } from "@/lib/location-distance";
 import { getMinAvailablePrice, getTotalAvailableRooms } from "@/lib/data/properties";
 import FavoriteButton from "@/components/FavoriteButton";
+import PropertyDistanceBadge from "@/components/PropertyDistanceBadge";
 
 import { getKosImage } from "@/lib/kosImages";
 
@@ -14,16 +16,19 @@ const GENDER_LABEL: Record<Property["gender"], "genderMixed" | "genderMale" | "g
   female: "genderFemale",
 };
 
-export default async function PropertyCard({ property }: { property: Property }) {
+export default async function PropertyCard({
+  property,
+  referenceLocation,
+}: {
+  property: Property;
+  referenceLocation?: (Coordinates & { source?: UserLocationSource }) | null;
+}) {
   const t = await getTranslations("card");
   const totalAvailable = getTotalAvailableRooms(property);
   const minAvailPrice = getMinAvailablePrice(property);
 
   return (
-    <Link
-      href={`/kost/${property.slug}`}
-      className="group flex h-full flex-col border border-nk-border -mb-px -mr-px bg-nk-bg p-6 transition-colors hover:bg-nk-section focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nk-accent"
-    >
+    <article className="group relative flex h-full flex-col border border-nk-border -mb-px -mr-px bg-nk-bg p-6 transition-colors hover:bg-nk-section focus-within:ring-2 focus-within:ring-inset focus-within:ring-nk-accent">
       <div className="relative mb-6 aspect-[16/9] w-full overflow-hidden bg-nk-section">
         <Image
           src={getKosImage(property.slug || property.imageSeed, "main")}
@@ -32,12 +37,16 @@ export default async function PropertyCard({ property }: { property: Property })
           sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
           className="object-cover transition-transform duration-700 group-hover:scale-105"
         />
-        <div className="absolute right-3 top-3 z-10">
+        <div className="absolute right-3 top-3 z-20">
           <FavoriteButton propertySlug={property.slug} propertyId={property.id} size="sm" />
         </div>
-        <span className="absolute bottom-3 right-3 rounded-md bg-nk-dark/85 px-2.5 py-1 text-xs font-medium text-nk-text-inverse">
-          {formatDistance(property.distanceToCampusM)}
-        </span>
+        <div className="absolute bottom-3 right-3 z-20">
+          <PropertyDistanceBadge
+            latitude={property.latitude}
+            longitude={property.longitude}
+            referenceLocation={referenceLocation}
+          />
+        </div>
       </div>
 
       {/* tipe (putra/putri/campur) + jumlah tersedia, di atas nama */}
@@ -58,7 +67,12 @@ export default async function PropertyCard({ property }: { property: Property })
       </div>
 
       <h3 className="mt-2.5 min-w-0 truncate text-base font-medium tracking-tight text-nk-text">
-        {property.name}
+        <Link
+          href={`/kost/${property.slug}`}
+          className="after:absolute after:inset-0 after:z-0 focus-visible:outline-none"
+        >
+          {property.name}
+        </Link>
       </h3>
 
       <p className="mt-1 flex items-center gap-1 text-xs text-nk-text-muted">
@@ -99,6 +113,6 @@ export default async function PropertyCard({ property }: { property: Property })
           </span>
         )}
       </div>
-    </Link>
+    </article>
   );
 }
