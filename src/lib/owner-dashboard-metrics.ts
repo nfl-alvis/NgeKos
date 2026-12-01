@@ -198,3 +198,88 @@ export function summarizeOwnerRoomStatuses(property?: OwnerPropertyRoomLike | nu
   const occupancyPct = total > 0 ? Math.round((occupied / total) * 100) : 0;
   return { occupied, available, reserved, repair, total, occupancyPct };
 }
+
+/** Aggregates real unit-level room occupancy across an owner's entire property portfolio. */
+export function summarizePortfolioOccupancy(properties: OwnerPropertyRoomLike[]) {
+  let occupied = 0;
+  let available = 0;
+  let reserved = 0;
+  let repair = 0;
+  let total = 0;
+
+  for (const prop of properties) {
+    const s = summarizeOwnerRoomStatuses(prop);
+    occupied += s.occupied;
+    available += s.available;
+    reserved += s.reserved;
+    repair += s.repair;
+    total += s.total;
+  }
+
+  const occupancyPct = total > 0 ? Math.round((occupied / total) * 100) : 0;
+  return { occupied, available, reserved, repair, total, occupancyPct };
+}
+
+/** Returns true for active invoices still awaiting tenant payment (excludes PAID and CANCELLED). */
+export function isActiveUnpaidInvoice(inv: { status?: string | null }): boolean {
+  const st = String(inv.status || "").toUpperCase();
+  return st !== "PAID" && st !== "CANCELLED";
+}
+
+/** Computes exact IDR revenue totals, paid invoice count, and period-over-period delta for the selected range. */
+export function computeRevenuePeriodSummary(
+  invoices: OwnerInvoiceLike[],
+  range: OwnerRevenueRange,
+  now = new Date()
+): { totalIdr: number; paidCount: number; deltaPct: number | null } {
+  const paidInvoices = invoices.filter(
+    (inv) => String(inv.status || "").toUpperCase() === "PAID"
+  );
+  const currentYear = now.getUTCFullYear();
+  const currentMonth = now.getUTCMonth();
+
+  const weekStartMs = Date.UTC(currentYear, currentMonth, now.getUTCDate() - 6);
+  const weekEndMs = Date.UTC(currentYear, currentMonth, now.getUTCDate() + 1);
+  const prevWeekStartMs = weekStartMs - 7 * 86_400_000;
+
+  let totalIdr = 0;
+  let paidCount = 0;
+  let currentBucket = 0;
+  let previousBucket = 0;
+
+  for (const inv of paidInvoices) {
+    const d = toInvoicePaidDate(inv);
+    if (!d) continue;
+    const amt = invoiceAmountValue(inv);
+
+    if (range === "monthly") {
+      if (d.getUTCFullYear() === currentYear) {
+        totalIdr += amt;
+        paidCount += 1;
+        if (d.getUTCMonth() === currentMonth) currentBucket += amt;
+        else if (d.getUTCMonth() === currentMonth - 1) previousBucket += amt;
+      }
+    } else if (range === "weekly") {
+      const ms = d.getTime();
+      if (ms >= weekStartMs && ms < weekEndMs) {
+        totalIdr += amt;
+        paidCount += 1;
+        currentBucket += amt;
+      } else if (ms >= prevWeekStartMs && ms < weekStartMs) {
+        previousBucket += amt;
+      }
+    } else {
+      totalIdr += amt;
+      paidCount += 1;
+      if (d.getUTCFullYear() === currentYear) currentBucket += amt;
+      else if (d.getUTCFullYear() === currentYear - 1) previousBucket += amt;
+    }
+  }
+
+  const deltaPct =
+    currentBucket > 0 && previousBucket > 0
+      ? Math.round(((currentBucket - previousBucket) / previousBucket) * 100)
+      : null;
+
+  return { totalIdr, paidCount, deltaPct };
+}

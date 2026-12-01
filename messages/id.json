@@ -523,12 +523,18 @@
       "2026"
     ],
     "months": [
-      "Maret",
-      "April",
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
       "Mei",
-      "Juni",
-      "Juli",
-      "Agustus"
+      "Jun",
+      "Jul",
+      "Agu",
+      "Sep",
+      "Okt",
+      "Nov",
+      "Des"
     ],
     "properties": {
       "title": "Properti Saya",
