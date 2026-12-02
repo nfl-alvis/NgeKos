@@ -116,10 +116,6 @@
     "genderFemale": "Female",
     "roomTypes": "types",
     "full": "Full",
-    "checkDistance": "Check distance",
-    "locating": "Measuring...",
-    "enableLocationHint": "Enable location to measure real distance to this kost",
-    "locationDenied": "Browser location permission is blocked. Enable access to see real distance.",
     "distanceFromYou": "{distance} from your current location",
     "distanceFromPoint": "{distance} from search location"
   },

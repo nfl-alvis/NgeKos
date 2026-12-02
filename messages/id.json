@@ -116,10 +116,6 @@
     "genderFemale": "Putri",
     "roomTypes": "tipe",
     "full": "Penuh",
-    "checkDistance": "Cek jarak",
-    "locating": "Mengukur...",
-    "enableLocationHint": "Aktifkan lokasi untuk melihat jarak nyata ke kos ini",
-    "locationDenied": "Izin lokasi browser diblokir. Aktifkan akses lokasi untuk mengukur jarak ke kos.",
     "distanceFromYou": "{distance} dari lokasimu saat ini",
     "distanceFromPoint": "{distance} dari titik pencarian"
   },

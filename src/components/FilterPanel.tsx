@@ -5,7 +5,7 @@ import { useRouter, usePathname } from "@/i18n/navigation";
 import { CITIES } from "@/lib/data/properties";
 import { FACILITY_META } from "@/lib/data/facilities";
 import { buildExploreQuery, type ExploreFilterState } from "@/lib/explore-query";
-import { requestUserLocation, useUserLocation } from "@/lib/userLocationClient";
+import { clearUserLocation, requestUserLocation, useUserLocation } from "@/lib/userLocationClient";
 import { toast } from "@/hooks/use-toast";
 import type { Facility } from "@/lib/data/types";
 import { cn } from "@/lib/utils";
@@ -63,6 +63,7 @@ export default function FilterPanel({ state }: Props) {
   }
 
   function reset() {
+    clearUserLocation();
     router.replace({ pathname, query: {} });
   }
 

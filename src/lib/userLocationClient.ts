@@ -151,6 +151,18 @@ export function setManualUserLocation(coords: Coordinates, source: UserLocationS
   });
 }
 
+export function clearUserLocation(): void {
+  state = SERVER_SNAPSHOT;
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage removal failures in privacy mode
+  }
+  emit();
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
