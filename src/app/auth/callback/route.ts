@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { UserRole, type Profile } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { sanitizeSafeRedirectPath } from "@/lib/security-headers";
 import { createClient } from "@/lib/supabase/server";
 
 export async function GET(request: Request) {
@@ -13,10 +14,7 @@ export async function GET(request: Request) {
   const locale = requestUrl.searchParams.get("locale") === "en" ? "en" : "id";
   const nextParam = requestUrl.searchParams.get("next");
   const oauthError = requestUrl.searchParams.get("error");
-  const safeNext =
-    nextParam?.startsWith("/") && !nextParam.startsWith("//")
-      ? nextParam
-      : `/${locale}/dashboard`;
+  const safeNext = sanitizeSafeRedirectPath(nextParam, `/${locale}/dashboard`, requestUrl.origin);
 
   if (oauthError || (!code && !tokenHash)) {
     console.error("Auth callback missing code/token_hash or OAuth error:", oauthError);
