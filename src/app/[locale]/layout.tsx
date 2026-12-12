@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import { headers } from "next/headers";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages, setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
@@ -21,6 +22,9 @@ const sans = localFont({
 });
 
 const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://www.ngekos.biz.id";
+
+// Every localized HTML response receives a per-request CSP nonce from src/proxy.ts.
+export const dynamic = "force-dynamic";
 
 export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }));
@@ -135,7 +139,7 @@ export async function generateMetadata({
     },
     other: {
       "geo.region": "ID-JI",
-      "geo.placename": "Malang, Jawa Timur, Indonesia",
+      "geo.placename": "Indonesia",
       "geo.position": "-7.983908;112.621391",
       "ICBM": "-7.983908, 112.621391",
       rating: "general",
@@ -161,6 +165,7 @@ export default async function LocaleLayout({
 
   setRequestLocale(locale);
   const messages = await getMessages();
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   const webSiteSchema = getWebSiteSchema(locale);
   const organizationSchema = getOrganizationSchema();
@@ -169,8 +174,8 @@ export default async function LocaleLayout({
     <html lang={locale} data-scroll-behavior="smooth" className={`${sans.variable}`}>
       <head>
         <meta name="google-site-verification" content="ouA13kvHIsdN4FJ65Ugx3_phY2wqgmUVeSijcREiwjU" />
-        <JsonLd data={webSiteSchema} />
-        <JsonLd data={organizationSchema} />
+        <JsonLd data={webSiteSchema} nonce={nonce} />
+        <JsonLd data={organizationSchema} nonce={nonce} />
       </head>
       <body className={`${sans.className} ${sans.variable} grain min-h-dvh flex flex-col bg-nk-bg text-nk-text antialiased selection:bg-nk-accent selection:text-white`}>
         <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[99] focus:rounded-md focus:bg-nk-accent focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white">
